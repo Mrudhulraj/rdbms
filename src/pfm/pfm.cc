@@ -45,10 +45,33 @@ namespace PeterDB {
     }
 
     RC PagedFileManager::openFile(const std::string &fileName, FileHandle &fileHandle) {
-        return -1;
+        // If fileHandle is already a handle for some open file it should fail
+        if (fileHandle.fd != nullptr) {
+            return -1;
+        }
+
+        // Open in read/write binary mode
+        FILE *fd = fopen(fileName.c_str(), "rb+");
+        if (!fd) {
+            return -1;
+        }
+        fileHandle.fd = fd;
+        
+        return 0;
     }
 
     RC PagedFileManager::closeFile(FileHandle &fileHandle) {
+        // If it's not pointing to any file, return an error
+        if (fileHandle.fd == nullptr) {
+            return -1;
+        }
+
+        // Close the file and reset the file pointer
+        if (fclose(fileHandle.fd) == 0) {
+            fileHandle.fd = nullptr;
+            return 0;
+        }
+       
         return -1;
     }
 
@@ -61,19 +84,50 @@ namespace PeterDB {
     FileHandle::~FileHandle() = default;
 
     RC FileHandle::readPage(PageNum pageNum, void *data) {
-        return -1;
+        int seekPage = fseek(this->fd,pageNum*PAGE_SIZE,SEEK_SET);
+        if(seekPage!=0){
+            return -1;
+        }
+        size_t readSize = fread(data,PAGE_SIZE,1,this->fd);
+        if(readSize!=1){
+            return -1;
+        }
+        this->readPageCounter +=1;
+        return 0;
     }
 
     RC FileHandle::writePage(PageNum pageNum, const void *data) {
-        return -1;
+        int seekPage = fseek(this->fd,pageNum*PAGE_SIZE,SEEK_SET);
+        if(seekPage!=0){
+            return -1;
+        }
+        size_t writeSize = fwrite(data,PAGE_SIZE,1,this->fd);
+        if(writeSize!=1){
+            return -1;
+        }
+        this->writePageCounter +=1;
+        return 0;
     }
 
     RC FileHandle::appendPage(const void *data) {
-        return -1;
+        int seekPage = fseek(this->fd,0,SEEK_END);// Seek the end of the file
+        if(seekPage!=0){
+            return -1;
+        }
+        size_t writeSize = fwrite(data, PAGE_SIZE,1,this->fd);
+        if(writeSize!=1){
+            return -1;
+        }
+        this->appendPageCounter+=1;
+        return 0;
     }
 
     unsigned FileHandle::getNumberOfPages() {
-        return -1;
+        int seekPage = fseek(this->fd,0,SEEK_END);
+        if(seekPage!=0){
+            return -1;
+        }
+        return ftell(this->fd)/PAGE_SIZE;
     }
 
     RC FileHandle::collectCounterValues(unsigned &readPageCount, unsigned &writePageCount, unsigned &appendPageCount) {

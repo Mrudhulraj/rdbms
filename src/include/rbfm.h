@@ -6,6 +6,8 @@
 #include "pfm.h"
 
 namespace PeterDB {
+#define SLOT_PER_PAGE 20
+#define SLOT_SIZE 32
     // Record ID
     typedef struct {
         unsigned pageNum;           // page number
@@ -24,6 +26,16 @@ namespace PeterDB {
         AttrType type;     // attribute type
         AttrLength length; // attribute length
     } Attribute;
+
+    typedef struct SlotDirectory{
+        int offset;
+        int length;
+    } SlotDirectory;
+
+    typedef struct SlotHeader{
+        int freeSpacePointer;
+        int slotTotal;
+    } SlotHeader;
 
     // Comparison Operator (NOT needed for part 1 of the project)
     typedef enum {
@@ -67,6 +79,9 @@ namespace PeterDB {
     };
 
     class RecordBasedFileManager {
+    private:
+        int getRecordLen(const std::vector<Attribute> &recordDescriptor, const void *data);
+        RC resolveRID(char *firstSlot, char *occupiedSlots, const void *data, const RID &rid);
     public:
         static RecordBasedFileManager &instance();                          // Access to the singleton instance
 

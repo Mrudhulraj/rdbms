@@ -4,7 +4,7 @@
 #define PAGE_SIZE 4096
 
 #include <string>
-
+#define UNSIGNED_SZ sizeof(unsigned)
 namespace PeterDB {
 
     typedef unsigned PageNum;
@@ -35,6 +35,8 @@ namespace PeterDB {
         unsigned readPageCounter;
         unsigned writePageCounter;
         unsigned appendPageCounter;
+
+        FILE *fd = nullptr;
 
         FileHandle();                                                       // Default constructor
         ~FileHandle();                                                      // Destructor
