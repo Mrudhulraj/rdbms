@@ -13,19 +13,21 @@ namespace PeterDB {
     PagedFileManager::PagedFileManager(const PagedFileManager &) = default;
 
     PagedFileManager &PagedFileManager::operator=(const PagedFileManager &) = default;
-
+ 
     RC PagedFileManager::createFile(const std::string &fileName) {
     
         // Check if File already exists
         FILE *fd = fopen(fileName.c_str(),"rb");
         if(fd){
-            return 0;
+            fclose(fd);
+            return -1; // Fail if file already exists
         }
 
-        FILE *fd= fopen(fileName.c_str(),"w+"); //creates file if present truncates the data in the file
+        fd= fopen(fileName.c_str(),"wb"); // Create empty file
     
         // Error handle if failed to create the file
         if(fd != NULL){
+            fclose(fd);
             return 0;
         }else{
             return -1;
@@ -34,14 +36,18 @@ namespace PeterDB {
     }
 
     RC PagedFileManager::destroyFile(const std::string &fileName) {
-        // Check if File already exists
+        // Check if File exists
         FILE *fd = fopen(fileName.c_str(),"rb");
-        if(fd){
-            return 0;
+        if(!fd){
+            return -1; // Cannot destroy a nonexistent file
         }
-        fclose(fd);
-        int result = remove(fileName.c_str());
-        return result;
+        fclose(fd); // File exists, so close the read handler
+        
+        // Destroy the file
+        if (remove(fileName.c_str()) == 0) {
+            return 0; // Success
+        }
+        return -1; // Failed to remove
     }
 
     RC PagedFileManager::openFile(const std::string &fileName, FileHandle &fileHandle) {

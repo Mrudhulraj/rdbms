@@ -1,5 +1,6 @@
 #include "src/include/rbfm.h"
 #include<vector>
+#include<climits>
 #include<string>
 #include <iostream>
 #include <stdio.h>
@@ -38,7 +39,7 @@ namespace PeterDB {
             return -1;
         }        
         FileHandle *fileHandle;
-        pfm.openFile(fileName.c_str(),*fileHandle);
+        return pfm.openFile(fileName.c_str(),*fileHandle);
     }
 
     RC RecordBasedFileManager::destroyFile(const std::string &fileName) {
@@ -55,34 +56,7 @@ namespace PeterDB {
 
     RC RecordBasedFileManager::insertRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                             const void *data, RID &rid) {
-        int data_size=0;
-        char *currData = (char *) data;
-
-        for(std::vector<Attribute>::const_iterator itr= recordDescriptor.begin(); itr != recordDescriptor.end();itr++){
-            Attribute attr = *itr;
-            switch (attr.type)
-            {
-            case TypeInt:
-            case TypeReal:
-                data_size+=4;
-                currData+=4;
-                break;
-            default:
-                int *varCharLen=(int *)currData;
-                currData +=4;
-                data_size+=4;
-                currData += *varCharLen;
-                data_size += *varCharLen;
-                break;
-            }
-        int total_data_size= PAGE_SIZE - SLOT_PER_PAGE * 8;
-        if(data_size + sizeof(RID)>total_data_size){
-            return -1;
-        }
-        int pageNumnber = fileHandle.getNumberOfPages();
-        bool isPutIn;
-        
-        }
+        return -1;
     }
 
     RC RecordBasedFileManager::resolveRID(char *firstSlot, char *occupiedSlots, const void *data, const RID &rid)
@@ -133,16 +107,16 @@ namespace PeterDB {
         return 0;
     }
 
-    // RC RecordBasedFileManager::deleteRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
-    //                                         const RID &rid) {
-    //     return -1;
-    // }
+    RC RecordBasedFileManager::deleteRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
+                                            const RID &rid) {
+        return -1;
+    }
 
     RC RecordBasedFileManager::printRecord(const std::vector<Attribute> &recordDescriptor, const void *data,
                                            std::ostream &out) {
       int offset = 0;
 
-    int nullFieldsIndicatorActualSize = (int) ceil((double) recordDescriptor.size() / 1 );
+    int nullFieldsIndicatorActualSize = (int) ceil((double) recordDescriptor.size() / CHAR_BIT );
     unsigned char nullsIndicator[nullFieldsIndicatorActualSize];
     memcpy(nullsIndicator, data, (size_t) nullFieldsIndicatorActualSize);
     offset += nullFieldsIndicatorActualSize;
