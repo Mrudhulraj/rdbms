@@ -4,6 +4,10 @@
 #define PAGE_SIZE 4096
 
 #include <string>
+#include<iostream>
+#include <unistd.h>
+#include <cstdio>
+
 #define UNSIGNED_SZ sizeof(unsigned)
 namespace PeterDB {
 

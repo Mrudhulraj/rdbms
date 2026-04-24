@@ -82,6 +82,10 @@ namespace PeterDB {
     private:
         int getRecordLen(const std::vector<Attribute> &recordDescriptor, const void *data);
         RC resolveRID(char *firstSlot, char *occupiedSlots, const void *data, const RID &rid);
+        
+  RC initializePage(FileHandle &fileHandle, int pageNum);
+  RC writeRecordToPage(char* aPage, int pageNum, const void* data, int dataSize, int offset,
+			SlotDirectory* slotDirectory, SlotHeader* slotHeader, RID &rid, int slotNum, int pointOffset);
     public:
         static RecordBasedFileManager &instance();                          // Access to the singleton instance
 

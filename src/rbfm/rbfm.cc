@@ -56,7 +56,139 @@ namespace PeterDB {
 
     RC RecordBasedFileManager::insertRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                             const void *data, RID &rid) {
-        return -1;
+        int nullFieldsIndicatorActualSize = (int)ceil((double)recordDescriptor.size() / CHAR_BIT);
+        unsigned char *nullsIndicator = (unsigned char *)data;
+        
+        int data_size = nullFieldsIndicatorActualSize;
+        char *currData = (char *)data + nullFieldsIndicatorActualSize;
+
+        int attr_index = 0;
+        for(auto itr = recordDescriptor.begin(); itr != recordDescriptor.end(); itr++){
+            Attribute attr = *itr;
+            int byte_index = attr_index / CHAR_BIT;
+            int bit_index = attr_index % CHAR_BIT;
+            bool isNull = (nullsIndicator[byte_index] & (1 << (7 - bit_index))) != 0;
+            attr_index++;
+            
+            if (isNull) {
+                continue;
+            }
+            
+            switch (attr.type)
+            {
+            case TypeInt:
+            case TypeReal:
+                data_size += 4;
+                currData += 4;
+                break;
+            case TypeVarChar:
+                int varCharLen = *(int *)currData;
+                currData += 4 + varCharLen;
+                data_size += 4 + varCharLen;
+                break;
+            }
+        }
+        int total_data_size= PAGE_SIZE - SLOT_PER_PAGE * 8;
+        if(data_size + sizeof(RID)>total_data_size){
+            return -1;
+        }
+        int pageNumber = fileHandle.getNumberOfPages();
+        bool isPutIn = false;
+        for(int i = 0; i < pageNumber; i++)
+	    {  
+		isPutIn = false;
+		void* aPage = malloc(PAGE_SIZE);
+		fileHandle.readPage(i, aPage);
+		char* calPage = (char*)aPage;
+		char* charSlotDirectory = calPage + PAGE_SIZE - sizeof(SlotHeader) - sizeof(SlotDirectory);
+		SlotDirectory* slotDirectory = (SlotDirectory*)charSlotDirectory;
+		char* charSlotHeader = calPage + PAGE_SIZE - sizeof(SlotHeader);
+		SlotHeader* slotHeader = (SlotHeader*)charSlotHeader;
+		for(int slotNum = 1; slotNum < SLOT_PER_PAGE; slotNum++)
+		{
+			if(slotDirectory->offset == 0)
+			{
+				if(slotDirectory->length == 0)
+				{
+					// Empty slot
+					if(slotNum == 1 && slotDirectory->length == 0)
+					{
+						// The first slot
+						writeRecordToPage(calPage, i, data, data_size, 0, slotDirectory, slotHeader,
+								rid, slotNum, data_size+sizeof(RID));
+						isPutIn = true;
+						break;
+					}
+					if(slotNum != 1)
+					{
+						int offsetNow = slotHeader->freeSpacePointer;
+						// Calculate whether space is enough
+						if(total_data_size - offsetNow - sizeof(RID) >= data_size)
+						{
+							// Space is enough to put in data
+							writeRecordToPage(calPage, i, data, data_size, offsetNow, slotDirectory,
+									slotHeader, rid, slotNum, offsetNow+data_size+sizeof(RID));
+							isPutIn = true;
+							break;
+						} else
+						{
+							// Space is not enough, next page
+							break;
+						}
+					}
+				} else if(slotDirectory->length != 0 && slotNum != 1)
+				{
+					if(slotDirectory->length >= data_size + sizeof(RID))
+					{
+						// In this case the slot once had some data but was removed out
+						int offsetNow;
+						SlotDirectory* lastSlot = slotDirectory + 1;
+						offsetNow = lastSlot->offset + lastSlot->length;
+						writeRecordToPage(calPage, i, data, data_size, offsetNow, slotDirectory,
+								slotHeader, rid, slotNum, offsetNow+data_size+sizeof(RID));
+						isPutIn = true;
+						break;
+					} else
+					{
+						break;
+					}
+				}
+				{
+
+				}
+			}
+			// Change slot
+			slotDirectory--;
+		}
+		if(isPutIn)
+		{
+			// Write back to disk
+			fileHandle.writePage(i, aPage);
+			free(aPage);
+			break;
+		}
+		free(aPage);
+	}
+	if(!isPutIn)
+	{
+		// No space in existed pages, create new page
+		void* newPage = malloc(PAGE_SIZE);
+		fileHandle.appendPage(newPage);
+		free(newPage);
+		initializePage(fileHandle, pageNumber);
+		void* aPage = malloc(PAGE_SIZE);
+		fileHandle.readPage(pageNumber, aPage);
+		char* calPage = (char*)aPage;
+		char* charSlotDirectory = calPage + PAGE_SIZE - sizeof(SlotHeader) - sizeof(SlotDirectory);
+		SlotDirectory* slotDirectory = (SlotDirectory*)charSlotDirectory;
+		char* charSlotHeader = calPage + PAGE_SIZE - sizeof(SlotHeader);
+		SlotHeader* slotHeader = (SlotHeader*)charSlotHeader;
+		writeRecordToPage(calPage, pageNumber, data, data_size, 0,
+				slotDirectory, slotHeader, rid, 1, data_size+sizeof(RID));
+		fileHandle.writePage(pageNumber, aPage);
+		free(aPage);
+	}
+    return 0;
     }
 
     RC RecordBasedFileManager::resolveRID(char *firstSlot, char *occupiedSlots, const void *data, const RID &rid)
@@ -71,16 +203,30 @@ namespace PeterDB {
 
     int RecordBasedFileManager::getRecordLen(const std::vector<Attribute> &recordDescriptor, const void *data)
     {
-        int offset = 0;
+        int nullFieldsIndicatorActualSize = (int)ceil((double)recordDescriptor.size() / CHAR_BIT);
+        unsigned char *nullsIndicator = (unsigned char *)data;
+
+        int offset = nullFieldsIndicatorActualSize;
+
         for(unsigned int i=0; i<recordDescriptor.size(); i++)
         {
+            int byte_index = i / CHAR_BIT;
+            int bit_index = i % CHAR_BIT;
+            bool isNull = (nullsIndicator[byte_index] & (1 << (7 - bit_index))) != 0;
+
+            if (isNull) {
+                continue;
+            }
+
             if (recordDescriptor[i].type == TypeVarChar)
             {
                 int varCharLength;
                 memcpy(&varCharLength, (char *)data + offset, sizeof(int));
-                offset += varCharLength;
+                offset += 4 + varCharLength;
             }
-            offset += 4;
+            else {
+                offset += 4;
+            }
         }
 
         return offset;
@@ -121,22 +267,44 @@ namespace PeterDB {
     memcpy(nullsIndicator, data, (size_t) nullFieldsIndicatorActualSize);
     offset += nullFieldsIndicatorActualSize;
 
+    bool first = true;
+    int attr_index = 0;
+    out << ""; // Start with empty
+
     for (Attribute i : recordDescriptor) {
-        std::cout << i.name << " : ";
+        if (!first) {
+            out << ", ";
+        } else {
+            first = false;
+        }
+
+        out << i.name << ": ";
+
+        // Check if value is null
+        int byte_index = attr_index / CHAR_BIT;
+        int bit_index = attr_index % CHAR_BIT;
+        bool isNull = (nullsIndicator[byte_index] & (1 << (7 - bit_index))) != 0;
+        
+        attr_index++;
+
+        if (isNull) {
+            out << "NULL";
+            continue;
+        }
 
         switch (i.type) {
             case TypeInt: {
                 int intVal = 0;
                 memcpy(&intVal, (char *) data + offset,Bit_size_int);
                 offset +=Bit_size_int;
-                std::cout << intVal << "\t";
+                out << intVal;
                 break;
             }
             case TypeReal: {
                 float val = 0;
                 memcpy(&val, (char *) data + offset, Bit_size_float);
                 offset += Bit_size_float;
-                std::cout << val << "\t";
+                out << val;
                 break;
             }
             case TypeVarChar: {
@@ -150,16 +318,13 @@ namespace PeterDB {
                 memcpy(val, (char *) data + offset, (size_t) length);
                 val[length] = '\0';
                 offset += length;
-                std::cout << val << "\t";
+                out << val;
                 break;
             }
         }
     }
-    std::cout << std::endl;
     return 0;
-    }
-    
-    RC RecordBasedFileManager::updateRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
+    }    RC RecordBasedFileManager::updateRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                             const void *data, const RID &rid) {
         return -1;
     }
@@ -183,6 +348,40 @@ namespace PeterDB {
         // rbfm_ScanIterator = *ret;
         return -1;
     }
+RC RecordBasedFileManager::initializePage(FileHandle &fileHandle, int pageNum)
+{
+	void* aPage = malloc(PAGE_SIZE);
+	char* pointer = (char*)aPage;
+	pointer += (PAGE_SIZE - SLOT_PER_PAGE*8);
+	std::vector<SlotDirectory> slots;
+	for(int i = 0; i < SLOT_PER_PAGE - 1; i++)
+	{
+		SlotDirectory slot;
+		slots.push_back(slot);
+	}
+	memcpy(pointer, &slots, SLOT_PER_PAGE*8);
+	SlotHeader header;
+	header.slotTotal = SLOT_PER_PAGE;
+	pointer += (SLOT_PER_PAGE - 1)*8;
+	memcpy(pointer, &header, 8);
+	fileHandle.writePage(pageNum, aPage);
+	free(aPage);
+	return 0;
+}
+
+RC RecordBasedFileManager::writeRecordToPage(char* aPage, int pageNum, const void* data, int dataSize, int offset,
+		SlotDirectory* slotDirectory, SlotHeader* slotHeader, RID &rid, int slotNum, int pointOffset)
+{
+	rid.pageNum = pageNum;
+	rid.slotNum = slotNum;
+	memcpy(aPage+offset, &rid, sizeof(RID));
+	memcpy(aPage+offset+sizeof(RID), data, dataSize);
+	slotDirectory->offset = offset;
+	slotDirectory->length = dataSize + sizeof(RID);
+	slotHeader->freeSpacePointer = pointOffset;
+	return 0;
+}
+
 
 } // namespace PeterDB
 

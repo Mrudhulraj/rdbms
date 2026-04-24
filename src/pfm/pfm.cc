@@ -45,30 +45,43 @@ namespace PeterDB {
         
         // Destroy the file
         if (remove(fileName.c_str()) == 0) {
-            return 0; // Success
+            return 0;
         }
-        return -1; // Failed to remove
+        std::cout<< "Failed to destroyfile" <<std::endl;
+        return -1;
     }
 
     RC PagedFileManager::openFile(const std::string &fileName, FileHandle &fileHandle) {
-        // If fileHandle is already a handle for some open file it should fail
-        if (fileHandle.fd != nullptr) {
+
+        // Error 1: File not created
+        FILE *check_fd = fopen(fileName.c_str(), "rb");
+        if (!check_fd) {
+            return -1;
+        }
+        fclose(check_fd);
+
+        //Errors: If FileHandle is already pointing to some other file fail
+        if(fileHandle.fd!=nullptr){
             return -1;
         }
 
-        // Open in read/write binary mode
-        FILE *fd = fopen(fileName.c_str(), "rb+");
-        if (!fd) {
-            return -1;
+        fileHandle.fd=fopen(fileName.c_str(),"rb+"); // Must be rb+ to allow writing!
+        if(fileHandle.fd==nullptr){
+            return -1; // Failed to open file
         }
-        fileHandle.fd = fd;
-        
         return 0;
     }
 
     RC PagedFileManager::closeFile(FileHandle &fileHandle) {
         // If it's not pointing to any file, return an error
         if (fileHandle.fd == nullptr) {
+            return -1;
+        }
+
+        //Flush before closing
+        fflush(fileHandle.fd);
+        int raw_fd = fileno(fileHandle.fd);
+        if(fsync(raw_fd)==-1){
             return -1;
         }
 
@@ -90,32 +103,47 @@ namespace PeterDB {
     FileHandle::~FileHandle() = default;
 
     RC FileHandle::readPage(PageNum pageNum, void *data) {
-        int seekPage = fseek(this->fd,pageNum*PAGE_SIZE,SEEK_SET);
-        if(seekPage!=0){
+        if (this->fd == nullptr) {
             return -1;
         }
-        size_t readSize = fread(data,PAGE_SIZE,1,this->fd);
-        if(readSize!=1){
+
+        int seekPage = fseek(this->fd, pageNum * PAGE_SIZE, SEEK_SET);
+        if (seekPage != 0) {
             return -1;
         }
-        this->readPageCounter +=1;
+        size_t readSize = fread(data, PAGE_SIZE, 1, this->fd);
+        if (readSize != 1) {
+            return -1;
+        }
+        this->readPageCounter += 1;
         return 0;
     }
 
     RC FileHandle::writePage(PageNum pageNum, const void *data) {
-        int seekPage = fseek(this->fd,pageNum*PAGE_SIZE,SEEK_SET);
-        if(seekPage!=0){
+        if (this->fd == nullptr) {
             return -1;
         }
-        size_t writeSize = fwrite(data,PAGE_SIZE,1,this->fd);
-        if(writeSize!=1){
+
+        int seekPage = fseek(this->fd, pageNum * PAGE_SIZE, SEEK_SET);
+        if (seekPage != 0) {
             return -1;
         }
-        this->writePageCounter +=1;
+        size_t writeSize = fwrite(data, PAGE_SIZE, 1, this->fd);
+        if (writeSize != 1) {
+            return -1;
+        }
+        this->writePageCounter += 1;
+        // flush to push written data to disk
+        fflush(this->fd);
+
         return 0;
     }
 
     RC FileHandle::appendPage(const void *data) {
+        if (this->fd == nullptr) {
+            return -1;
+        }
+
         int seekPage = fseek(this->fd,0,SEEK_END);// Seek the end of the file
         if(seekPage!=0){
             return -1;
@@ -124,11 +152,18 @@ namespace PeterDB {
         if(writeSize!=1){
             return -1;
         }
+
+        // Flush to ensure data is actually written to disk, which updates file size.
+        fflush(this->fd);
         this->appendPageCounter+=1;
         return 0;
     }
 
     unsigned FileHandle::getNumberOfPages() {
+        if (this->fd == nullptr) {
+            return 0;
+        }
+        
         int seekPage = fseek(this->fd,0,SEEK_END);
         if(seekPage!=0){
             return -1;
@@ -137,7 +172,10 @@ namespace PeterDB {
     }
 
     RC FileHandle::collectCounterValues(unsigned &readPageCount, unsigned &writePageCount, unsigned &appendPageCount) {
-        return -1;
+        readPageCount = readPageCounter;
+        writePageCount = writePageCounter;
+        appendPageCount = appendPageCounter;
+        return 0;
     }
 
 } // namespace PeterDB
