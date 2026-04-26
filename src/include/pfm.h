@@ -4,6 +4,7 @@
 #define PAGE_SIZE 4096
 
 #include <string>
+#include <sys/stat.h>
 #include<iostream>
 #include <unistd.h>
 #include <cstdio>
@@ -19,7 +20,7 @@ namespace PeterDB {
     class PagedFileManager {
     public:
         static PagedFileManager &instance();                                // Access to the singleton instance
-
+        void printStats(const std::string Input, FileHandle &fileName);
         RC createFile(const std::string &fileName);                         // Create a new file
         RC destroyFile(const std::string &fileName);                        // Destroy a file
         RC openFile(const std::string &fileName, FileHandle &fileHandle);   // Open a file

@@ -13,54 +13,66 @@ namespace PeterDB {
     PagedFileManager::PagedFileManager(const PagedFileManager &) = default;
 
     PagedFileManager &PagedFileManager::operator=(const PagedFileManager &) = default;
- 
-    RC PagedFileManager::createFile(const std::string &fileName) {
-    
-        // Check if File already exists
-        FILE *fd = fopen(fileName.c_str(),"rb");
-        if(fd){
-            fclose(fd);
-            return -1; // Fail if file already exists
-        }
 
-        fd= fopen(fileName.c_str(),"wb"); // Create empty file
-    
-        // Error handle if failed to create the file
-        if(fd != NULL){
-            fclose(fd);
-            return 0;
-        }else{
+    void PagedFileManager::printStats(const std::string Input, FileHandle &fileHandle){
+        std::cout<< Input<<fileHandle.getNumberOfPages() << std::endl;
+    }
+
+    RC PagedFileManager::createFile(const std::string &fileName) {
+        // Check if file exists
+        struct stat buffer;
+        if(stat(fileName.c_str(),&buffer)==0){
             return -1;
         }
+        
+        // Create a file with content cleared completely aka overwritten mode
+        FILE *fd= fopen(fileName.c_str(),"wb+");
+
+        // Error handle if failed to create the file
+        if(fd != NULL){
+            // Set the initial values of the file attributes readPages,writePages and appendPages 
+            unsigned int readPagesCnt=0;
+            unsigned int writePagesCnt=0;
+            unsigned int appendPagesCnt=0;
+            fseek(fd,0,SEEK_SET);
+            fwrite(&readPagesCnt,sizeof(unsigned int),1,fd);
+            fwrite(&writePagesCnt,sizeof(unsigned int),1,fd);
+            fwrite(&appendPagesCnt,sizeof(unsigned int),1,fd);
+            unsigned end = 0;
+            fseek(fd, PAGE_SIZE - sizeof(unsigned), SEEK_SET);
+            fwrite(&end, sizeof(unsigned), 1, fd);
+            fclose(fd);
+            return 0;
+        }
+
+        return -1; // Failed to create a file
 
     }
 
     RC PagedFileManager::destroyFile(const std::string &fileName) {
         // Check if File exists
-        FILE *fd = fopen(fileName.c_str(),"rb");
-        if(!fd){
-            return -1; // Cannot destroy a nonexistent file
+        struct stat buf;
+        if(stat(fileName.c_str(),&buf)!=0){
+            return -1; // File does not exist
         }
-        fclose(fd); // File exists, so close the read handler
         
         // Destroy the file
         if (remove(fileName.c_str()) == 0) {
             return 0;
         }
-        std::cout<< "Failed to destroyfile" <<std::endl;
         return -1;
     }
 
     RC PagedFileManager::openFile(const std::string &fileName, FileHandle &fileHandle) {
 
         // Error 1: File not created
-        FILE *check_fd = fopen(fileName.c_str(), "rb");
-        if (!check_fd) {
-            return -1;
+        struct stat buf;
+        if(stat(fileName.c_str(),&buf)!=0){
+            return -1; // File does not exist
         }
-        fclose(check_fd);
 
         //Errors: If FileHandle is already pointing to some other file fail
+        // Expectation: the fd must not already pointing to any other file
         if(fileHandle.fd!=nullptr){
             return -1;
         }
@@ -69,6 +81,14 @@ namespace PeterDB {
         if(fileHandle.fd==nullptr){
             return -1; // Failed to open file
         }
+
+        // Get stats of the file 
+        fseek(fileHandle.fd,0,SEEK_SET);
+        fread(&fileHandle.readPageCounter,sizeof(unsigned int),1,fileHandle.fd);     
+        fread(&fileHandle.writePageCounter,sizeof(unsigned int),1,fileHandle.fd);
+        fread(&fileHandle.appendPageCounter,sizeof(unsigned int),1,fileHandle.fd);
+        fseek(fileHandle.fd,0,SEEK_SET);
+
         return 0;
     }
 
@@ -78,13 +98,15 @@ namespace PeterDB {
             return -1;
         }
 
-        //Flush before closing
-        fflush(fileHandle.fd);
-        int raw_fd = fileno(fileHandle.fd);
-        if(fsync(raw_fd)==-1){
+        // Push the stats to the first page
+        fseek(fileHandle.fd,0,SEEK_SET);
+        fwrite(&fileHandle.readPageCounter,sizeof(unsigned int),1,fileHandle.fd);
+        fwrite(&fileHandle.writePageCounter,sizeof(unsigned int),1,fileHandle.fd);
+        fwrite(&fileHandle.appendPageCounter,sizeof(unsigned int),1,fileHandle.fd);
+        if(fflush(fileHandle.fd)!=0){
             return -1;
         }
-
+    
         // Close the file and reset the file pointer
         if (fclose(fileHandle.fd) == 0) {
             fileHandle.fd = nullptr;
@@ -107,11 +129,11 @@ namespace PeterDB {
             return -1;
         }
 
-        int seekPage = fseek(this->fd, pageNum * PAGE_SIZE, SEEK_SET);
+        int seekPage = fseek(this->fd, (pageNum+1) * PAGE_SIZE, SEEK_SET);
         if (seekPage != 0) {
             return -1;
         }
-        size_t readSize = fread(data, PAGE_SIZE, 1, this->fd);
+        size_t readSize = fread(data, PAGE_SIZE,1, this->fd);
         if (readSize != 1) {
             return -1;
         }
@@ -120,11 +142,15 @@ namespace PeterDB {
     }
 
     RC FileHandle::writePage(PageNum pageNum, const void *data) {
+        
         if (this->fd == nullptr) {
             return -1;
         }
+        if(getNumberOfPages()<pageNum){
+            return -1;
+        }
 
-        int seekPage = fseek(this->fd, pageNum * PAGE_SIZE, SEEK_SET);
+        int seekPage = fseek(this->fd, (pageNum+1) * PAGE_SIZE, SEEK_SET);
         if (seekPage != 0) {
             return -1;
         }
@@ -133,8 +159,6 @@ namespace PeterDB {
             return -1;
         }
         this->writePageCounter += 1;
-        // flush to push written data to disk
-        fflush(this->fd);
 
         return 0;
     }
@@ -153,8 +177,6 @@ namespace PeterDB {
             return -1;
         }
 
-        // Flush to ensure data is actually written to disk, which updates file size.
-        fflush(this->fd);
         this->appendPageCounter+=1;
         return 0;
     }
@@ -168,13 +190,13 @@ namespace PeterDB {
         if(seekPage!=0){
             return -1;
         }
-        return ftell(this->fd)/PAGE_SIZE;
+        return (ftell(this->fd)/PAGE_SIZE) - 1; // Skip the statsPage
     }
 
     RC FileHandle::collectCounterValues(unsigned &readPageCount, unsigned &writePageCount, unsigned &appendPageCount) {
-        readPageCount = readPageCounter;
-        writePageCount = writePageCounter;
-        appendPageCount = appendPageCounter;
+        readPageCount = this->readPageCounter;
+        writePageCount = this->writePageCounter;
+        appendPageCount = this->appendPageCounter;
         return 0;
     }
 
