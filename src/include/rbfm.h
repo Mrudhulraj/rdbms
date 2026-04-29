@@ -4,6 +4,8 @@
 #include <vector>
 
 #include "pfm.h"
+#include <cstring>
+#include <cmath>
 
 namespace PeterDB {
 #define SLOT_PER_PAGE 20
@@ -47,9 +49,9 @@ namespace PeterDB {
         char *nullIndicatorArray;
         char *record;
         // End of Record
-        Record(int i) : attribCount(i), dataoffset(0),offset(0),fieldoffset(0) {
-            nullIndicatorSize = ceil(attribCount/8.0);
-            nullIndicatorArray = new char[ceil(attribCount/8.0)];
+        Record(int i) : attribCount(i), totalSize(0), dataoffset(0),offset(0),fieldoffset(0) {
+            nullIndicatorSize = (int)ceil(attribCount/8.0);
+            nullIndicatorArray = new char[nullIndicatorSize];
             memset(nullIndicatorArray,0,nullIndicatorSize);
             record= nullptr;
         }
@@ -102,13 +104,6 @@ namespace PeterDB {
     };
 
     class RecordBasedFileManager {
-    private:
-        int getRecordLen(const std::vector<Attribute> &recordDescriptor, const void *data);
-        RC resolveRID(char *firstSlot, char *occupiedSlots, const void *data, const RID &rid);
-        
-  RC initializePage(FileHandle &fileHandle, int pageNum);
-  RC writeRecordToPage(char* aPage, int pageNum, const void* data, int dataSize, int offset,
-			SlotDirectory* slotDirectory, SlotHeader* slotHeader, RID &rid, int slotNum, int pointOffset);
     public:
         static RecordBasedFileManager &instance();                          // Access to the singleton instance
 
@@ -175,6 +170,8 @@ namespace PeterDB {
                 const std::vector<std::string> &attributeNames, // a list of projected attributes
                 RBFM_ScanIterator &rbfm_ScanIterator);
         // Insert record in a page
+        void shiftSlots(short targetOffset, short begin, short end, char *&page);
+        short getSlotTable(char *page,short &slotCount,short &slotSize);
         RC insertRecordInPage(FileHandle& fileHandle,const std::vector<Attribute>& recordDescriptor, int pageID, RID &rid,Record *record_pointer);
         RC inserRecordNewPage(FileHandle& fileHandle,const std::vector<Attribute>& recordDescriptor, RID &rid,Record *record_pointer);
     protected:
