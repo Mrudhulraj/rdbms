@@ -218,7 +218,6 @@ namespace PeterDB {
                 if (type == TypeInt) {
                     int readInt;
                     memcpy(&readInt, (char *) record + offset, sizeof(int));
-                    //std::cout << "Reading attribute int: " << readInt << std::endl;
                     if (name == attributeName) {
                         memcpy((char *) data, (char *) record + offset, sizeof(int));
                         break;
@@ -227,7 +226,6 @@ namespace PeterDB {
                 } else if (type == TypeReal) {
                     int readReal;
                     memcpy(&readReal, (char *) record + offset, sizeof(float));
-                    //std::cout << "Reading attribute real: " << readReal << std::endl;
                     if (name == attributeName) {
                         memcpy((char *) data, (char *) record + offset, sizeof(float));
                         break;
@@ -543,7 +541,7 @@ namespace PeterDB {
         bool flag = false;
         short beginOffset, endOffset, endSlotSize;
 
-        for(short i=begin;i<end;i++){
+        for(short i=begin;i<=end;i++){
             memcpy(&beginOffset,page+ PAGE_SIZE-Bit_size2*(4+i*2)+Bit_size2,Bit_size2);
             if(beginOffset!=-1){
                 flag= true;
@@ -560,7 +558,7 @@ namespace PeterDB {
         short shiftLength = endOffset + endSlotSize - beginOffset;
         memmove(page + targetOffset, page + beginOffset, shiftLength);
         short changeOffset = targetOffset - beginOffset;
-        for (short i = begin; i < end; i++) {
+        for (short i = begin; i <= end; i++) {
             short tmp;
             memcpy(&tmp, page + PAGE_SIZE - Bit_size2 * (4 + i * 2) + Bit_size2, Bit_size2);
             if (tmp != -1) {
