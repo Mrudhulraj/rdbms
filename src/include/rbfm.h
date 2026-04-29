@@ -25,7 +25,7 @@ namespace PeterDB {
         std::string name;  // attribute name
         AttrType type;     // attribute type
         AttrLength length; // attribute length
-    } Attribute;
+    } Atribute;
 
     typedef struct SlotDirectory{
         int offset;
@@ -36,6 +36,29 @@ namespace PeterDB {
         int freeSpacePointer;
         int slotTotal;
     } SlotHeader;
+
+    typedef struct Record{
+        // Start of Record
+        short attribCount;
+        int totalSize;
+        int dataoffset,offset;
+        int fieldoffset;
+        int nullIndicatorSize;
+        char *nullIndicatorArray;
+        char *record;
+        // End of Record
+        Record(int i) : attribCount(i), dataoffset(0),offset(0),fieldoffset(0) {
+            nullIndicatorSize = ceil(attribCount/8.0);
+            nullIndicatorArray = new char[ceil(attribCount/8.0)];
+            memset(nullIndicatorArray,0,nullIndicatorSize);
+            record= nullptr;
+        }
+        ~Record(){
+            if (nullIndicatorArray) delete[] nullIndicatorArray;
+            if (record) delete[] record;
+        }
+
+    }Record;
 
     // Comparison Operator (NOT needed for part 1 of the project)
     typedef enum {
@@ -151,7 +174,9 @@ namespace PeterDB {
                 const void *value,                    // used in the comparison
                 const std::vector<std::string> &attributeNames, // a list of projected attributes
                 RBFM_ScanIterator &rbfm_ScanIterator);
-
+        // Insert record in a page
+        RC insertRecordInPage(FileHandle& fileHandle,const std::vector<Attribute>& recordDescriptor, int pageID, RID &rid,Record *record_pointer);
+        RC inserRecordNewPage(FileHandle& fileHandle,const std::vector<Attribute>& recordDescriptor, RID &rid,Record *record_pointer);
     protected:
         RecordBasedFileManager();                                                   // Prevent construction
         ~RecordBasedFileManager();                                                  // Prevent unwanted destruction

@@ -17,6 +17,7 @@
 #define Bit_size2 sizeof(unsigned short)
 #define Bit_size_int  sizeof(int)
 #define Bit_size_float sizeof(float)
+#define SLOT_SIZE 2*Bit_size2
 
 namespace PeterDB {
     RecordBasedFileManager &RecordBasedFileManager::instance() {
@@ -34,202 +35,168 @@ namespace PeterDB {
 
     PagedFileManager &pfm  = PagedFileManager::instance();
 
+    PeterDB::Record* createRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,const void *data){
+        // Creates a Record with the following
+        //typedef struct Record{
+        //     short attribCount;
+        //     int dataoffset;
+        //     char nullIndicatorArray[];
+
+        //     Record(int i): attribCount(i), nullIndicatorArray(ceil(attribCount/8.0)){}
+        // }Record;
+        // See HOW TO LOAD THE VALUES
+        int numAttrib=recordDescriptor.size();
+        Record *p= new Record(numAttrib);
+        
+        // Iterate through the numberOfNullAttribBytes to find the values that are NULL
+        memcpy(p->nullIndicatorArray,(char *) data + p->dataoffset,p->nullIndicatorSize);
+        // Copied the null bits successfully 
+
+        // Data offset to be set after the nullIndicator Array
+        // TO DO
+        
+        // Count nonnull in the nullIndicatorArray
+        short nullBit,nonNull =0;
+        for(int i =0; i<numAttrib;i++){
+            nullBit= p->nullIndicatorArray[i/8] & (1<<(8-i-i%8));
+            if(nullBit==0){nonNull++;}
+        }
+
+        // Final meta Size of Record
+        // nullIndicatorSize = bytes to offset
+        p->totalSize += Bit_size2 + p->nullIndicatorSize + nonNull * Bit_size2;
+        
+        // Calculate the size of types required
+        int dataPointer = p->nullIndicatorSize;
+        for (int i = 0; i < p->attribCount; i++) {
+            nullBit = p->nullIndicatorArray[i / 8] & (1 << (8 - 1 - i % 8));
+            if (nullBit == 0) {
+                AttrType type = recordDescriptor[i].type;
+                switch(type){
+                    case TypeInt:
+                        dataPointer += sizeof(int);
+                        p->totalSize += sizeof(int);
+                        break;
+                    case TypeReal:
+                        dataPointer += sizeof(float);
+                        p->totalSize += sizeof(float);
+                        break;
+                    case TypeVarChar:
+                        int strLen;
+                        memcpy(&strLen, (char *) data + dataPointer, sizeof(int));
+                        dataPointer += sizeof(int) + strLen;
+                        p->totalSize += strLen;
+                        break;
+                }
+            }
+        }
+
+        // Push record items
+        memcpy(p->record+p->offset,&p->attribCount,Bit_size2);
+        p->offset+=Bit_size2;
+        memcpy(p->record+p->offset,(char *)p->nullIndicatorArray,p->nullIndicatorSize);
+        p->offset+=p->nullIndicatorSize;
+
+        p->fieldoffset = p->offset + nonNull * Bit_size2;
+
+        for (int i = 0; i < recordDescriptor.size(); i++) {
+            nullBit = p->nullIndicatorArray[i / 8] & (1 << (8 - 1 - i % 8));
+            if (nullBit == 0) {
+                AttrType type = recordDescriptor[i].type;
+                switch(type) {
+                case(TypeInt):
+                    memcpy(p->record + p->fieldoffset, (char *) data + p->dataoffset, sizeof(int));
+                    p->fieldoffset += sizeof(int);
+                    p->dataoffset += sizeof(int);
+                    break;
+                case(TypeReal):
+                    memcpy(p->record + p->fieldoffset, (char *) data + p->dataoffset, sizeof(float));
+                    p->fieldoffset += sizeof(float);
+                    p->dataoffset += sizeof(float);
+                    break;
+                case(TypeVarChar):
+                    int strLen;
+                    memcpy(&strLen, (char *) data + p->dataoffset, sizeof(int));
+                    p->dataoffset += sizeof(int);
+                    memcpy(p->record + p->fieldoffset, (char *) data + p->dataoffset, strLen);
+                    p->fieldoffset += strLen;
+                    p->dataoffset += strLen;
+                    break;
+                }
+                memcpy(p->record + p->offset, &p->fieldoffset, Bit_size2);
+                p->dataoffset += Bit_size2;
+            }
+        }
+
+        return p;
+    }
+
     RC RecordBasedFileManager::createFile(const std::string &fileName) {
-        if(pfm.createFile(fileName.c_str())!=0){
-            return -1;
-        }        
-        FileHandle *fileHandle;
-        return pfm.openFile(fileName.c_str(),*fileHandle);
+        PeterDB::PagedFileManager &pfm = PeterDB::PagedFileManager::instance();
+        return pfm.createFile(fileName);
     }
 
     RC RecordBasedFileManager::destroyFile(const std::string &fileName) {
+        PeterDB::PagedFileManager &pfm = PeterDB::PagedFileManager::instance();
         return pfm.destroyFile(fileName.c_str());
     }
 
     RC RecordBasedFileManager::openFile(const std::string &fileName, FileHandle &fileHandle) {
+        PeterDB::PagedFileManager &pfm = PeterDB::PagedFileManager::instance();
         return pfm.openFile(fileName.c_str(), fileHandle);
     }
 
     RC RecordBasedFileManager::closeFile(FileHandle &fileHandle) {
+        PeterDB::PagedFileManager &pfm = PeterDB::PagedFileManager::instance();
         return pfm.closeFile(fileHandle);
     }
 
-    RC RecordBasedFileManager::insertRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
-                                            const void *data, RID &rid) {
-        int nullFieldsIndicatorActualSize = (int)ceil((double)recordDescriptor.size() / CHAR_BIT);
-        unsigned char *nullsIndicator = (unsigned char *)data;
+    RC RecordBasedFileManager::insertRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,const void *data, RID &rid) {
+        Record *record_pointer = createRecord(fileHandle,recordDescriptor,data);
         
-        int data_size = nullFieldsIndicatorActualSize;
-        char *currData = (char *)data + nullFieldsIndicatorActualSize;
+        int numPages=fileHandle.getNumberOfPages();
+        if(numPages>0){
+            // Insert record in current page
+            RC status = insertRecordInPage(fileHandle,recordDescriptor,numPages-1,rid,record_pointer);
 
-        int attr_index = 0;
-        for(auto itr = recordDescriptor.begin(); itr != recordDescriptor.end(); itr++){
-            Attribute attr = *itr;
-            int byte_index = attr_index / CHAR_BIT;
-            int bit_index = attr_index % CHAR_BIT;
-            bool isNull = (nullsIndicator[byte_index] & (1 << (7 - bit_index))) != 0;
-            attr_index++;
-            
-            if (isNull) {
-                continue;
+            if(status == -1){
+                // Skipping 0th page that has stats of the file
+                for(int i=1;i<numPages-1;i++){
+                    // Insert pages from to n-1
+                    status= insertRecordInPage(fileHandle,recordDescriptor,i,rid,record_pointer);
+                    if(status==0){
+                        // Inserted so delete the record object
+                        if(record_pointer->record!=nullptr){
+                            delete record_pointer;
+                            return 0;
+                        }
+                    }
+                }
+            }else{
+                // Insert in new page
+                status = inserRecordNewPage(fileHandle,recordDescriptor,rid,record_pointer);
+                if(status ==0 ){
+                    if(record_pointer->record!=nullptr) {
+                        delete record_pointer;
+                        return 0;
+                    }
+                }else{
+                    delete record_pointer;
+                    return -1;
+                }
             }
-            
-            switch (attr.type)
-            {
-            case TypeInt:
-            case TypeReal:
-                data_size += 4;
-                currData += 4;
-                break;
-            case TypeVarChar:
-                int varCharLen = *(int *)currData;
-                currData += 4 + varCharLen;
-                data_size += 4 + varCharLen;
-                break;
-            }
+        }else{
+                RC status = inserRecordNewPage(fileHandle,recordDescriptor,rid,record_pointer);
+                if(status ==0 ){
+                    if(record_pointer->record!=nullptr) {
+                        delete record_pointer;
+                        return 0;
+                    }
+                }else{
+                    delete record_pointer;
+                    return -1;
+                } 
         }
-        int total_data_size= PAGE_SIZE - SLOT_PER_PAGE * 8;
-        if(data_size + sizeof(RID)>total_data_size){
-            return -1;
-        }
-        int pageNumber = fileHandle.getNumberOfPages();
-        bool isPutIn = false;
-        for(int i = 0; i < pageNumber; i++)
-	    {  
-		isPutIn = false;
-		void* aPage = malloc(PAGE_SIZE);
-		fileHandle.readPage(i, aPage);
-		char* calPage = (char*)aPage;
-		char* charSlotDirectory = calPage + PAGE_SIZE - sizeof(SlotHeader) - sizeof(SlotDirectory);
-		SlotDirectory* slotDirectory = (SlotDirectory*)charSlotDirectory;
-		char* charSlotHeader = calPage + PAGE_SIZE - sizeof(SlotHeader);
-		SlotHeader* slotHeader = (SlotHeader*)charSlotHeader;
-		for(int slotNum = 1; slotNum < SLOT_PER_PAGE; slotNum++)
-		{
-			if(slotDirectory->offset == 0)
-			{
-				if(slotDirectory->length == 0)
-				{
-					// Empty slot
-					if(slotNum == 1 && slotDirectory->length == 0)
-					{
-						// The first slot
-						writeRecordToPage(calPage, i, data, data_size, 0, slotDirectory, slotHeader,
-								rid, slotNum, data_size+sizeof(RID));
-						isPutIn = true;
-						break;
-					}
-					if(slotNum != 1)
-					{
-						int offsetNow = slotHeader->freeSpacePointer;
-						// Calculate whether space is enough
-						if(total_data_size - offsetNow - sizeof(RID) >= data_size)
-						{
-							// Space is enough to put in data
-							writeRecordToPage(calPage, i, data, data_size, offsetNow, slotDirectory,
-									slotHeader, rid, slotNum, offsetNow+data_size+sizeof(RID));
-							isPutIn = true;
-							break;
-						} else
-						{
-							// Space is not enough, next page
-							break;
-						}
-					}
-				} else if(slotDirectory->length != 0 && slotNum != 1)
-				{
-					if(slotDirectory->length >= data_size + sizeof(RID))
-					{
-						// In this case the slot once had some data but was removed out
-						int offsetNow;
-						SlotDirectory* lastSlot = slotDirectory + 1;
-						offsetNow = lastSlot->offset + lastSlot->length;
-						writeRecordToPage(calPage, i, data, data_size, offsetNow, slotDirectory,
-								slotHeader, rid, slotNum, offsetNow+data_size+sizeof(RID));
-						isPutIn = true;
-						break;
-					} else
-					{
-						break;
-					}
-				}
-				{
-
-				}
-			}
-			// Change slot
-			slotDirectory--;
-		}
-		if(isPutIn)
-		{
-			// Write back to disk
-			fileHandle.writePage(i, aPage);
-			free(aPage);
-			break;
-		}
-		free(aPage);
-	}
-	if(!isPutIn)
-	{
-		// No space in existed pages, create new page
-		void* newPage = malloc(PAGE_SIZE);
-		fileHandle.appendPage(newPage);
-		free(newPage);
-		initializePage(fileHandle, pageNumber);
-		void* aPage = malloc(PAGE_SIZE);
-		fileHandle.readPage(pageNumber, aPage);
-		char* calPage = (char*)aPage;
-		char* charSlotDirectory = calPage + PAGE_SIZE - sizeof(SlotHeader) - sizeof(SlotDirectory);
-		SlotDirectory* slotDirectory = (SlotDirectory*)charSlotDirectory;
-		char* charSlotHeader = calPage + PAGE_SIZE - sizeof(SlotHeader);
-		SlotHeader* slotHeader = (SlotHeader*)charSlotHeader;
-		writeRecordToPage(calPage, pageNumber, data, data_size, 0,
-				slotDirectory, slotHeader, rid, 1, data_size+sizeof(RID));
-		fileHandle.writePage(pageNumber, aPage);
-		free(aPage);
-	}
-    return 0;
-    }
-
-    RC RecordBasedFileManager::resolveRID(char *firstSlot, char *occupiedSlots, const void *data, const RID &rid)
-    {
-        int offset = PAGE_SIZE - 2*(PAGE_SIZE / SLOT_SIZE) + 2*rid.slotNum;
-
-        memcpy(firstSlot, (char *)data+offset, sizeof(char));
-        memcpy(occupiedSlots, (char *)data+offset+1, sizeof(char));
-
-        return 0;
-    }
-
-    int RecordBasedFileManager::getRecordLen(const std::vector<Attribute> &recordDescriptor, const void *data)
-    {
-        int nullFieldsIndicatorActualSize = (int)ceil((double)recordDescriptor.size() / CHAR_BIT);
-        unsigned char *nullsIndicator = (unsigned char *)data;
-
-        int offset = nullFieldsIndicatorActualSize;
-
-        for(unsigned int i=0; i<recordDescriptor.size(); i++)
-        {
-            int byte_index = i / CHAR_BIT;
-            int bit_index = i % CHAR_BIT;
-            bool isNull = (nullsIndicator[byte_index] & (1 << (7 - bit_index))) != 0;
-
-            if (isNull) {
-                continue;
-            }
-
-            if (recordDescriptor[i].type == TypeVarChar)
-            {
-                int varCharLength;
-                memcpy(&varCharLength, (char *)data + offset, sizeof(int));
-                offset += 4 + varCharLength;
-            }
-            else {
-                offset += 4;
-            }
-        }
-
-        return offset;
     }
 
     RC RecordBasedFileManager::readRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
@@ -348,40 +315,176 @@ namespace PeterDB {
         // rbfm_ScanIterator = *ret;
         return -1;
     }
-RC RecordBasedFileManager::initializePage(FileHandle &fileHandle, int pageNum)
-{
-	void* aPage = malloc(PAGE_SIZE);
-	char* pointer = (char*)aPage;
-	pointer += (PAGE_SIZE - SLOT_PER_PAGE*8);
-	std::vector<SlotDirectory> slots;
-	for(int i = 0; i < SLOT_PER_PAGE - 1; i++)
-	{
-		SlotDirectory slot;
-		slots.push_back(slot);
-	}
-	memcpy(pointer, &slots, SLOT_PER_PAGE*8);
-	SlotHeader header;
-	header.slotTotal = SLOT_PER_PAGE;
-	pointer += (SLOT_PER_PAGE - 1)*8;
-	memcpy(pointer, &header, 8);
-	fileHandle.writePage(pageNum, aPage);
-	free(aPage);
-	return 0;
-}
 
-RC RecordBasedFileManager::writeRecordToPage(char* aPage, int pageNum, const void* data, int dataSize, int offset,
-		SlotDirectory* slotDirectory, SlotHeader* slotHeader, RID &rid, int slotNum, int pointOffset)
-{
-	rid.pageNum = pageNum;
-	rid.slotNum = slotNum;
-	memcpy(aPage+offset, &rid, sizeof(RID));
-	memcpy(aPage+offset+sizeof(RID), data, dataSize);
-	slotDirectory->offset = offset;
-	slotDirectory->length = dataSize + sizeof(RID);
-	slotHeader->freeSpacePointer = pointOffset;
-	return 0;
-}
+    int getSlotTable(char *page,short &slotCount,short &slotSize){
+    
+        short finalSlotCount= slotCount+1;
+        short freeSpace;
 
+        if(slotCount  ==0 ){
+            freeSpace = PAGE_SIZE;
+        }else{
+            memcpy(&freeSpace,page+PAGE_SIZE-Bit_size2,Bit_size2);
+        }
 
+        freeSpace-=slotSize;
+        memcpy(page+PAGE_SIZE-Bit_size2,&freeSpace,Bit_size2);
+
+        if(slotCount==0){
+            short offset = 0, newFreeSpace = freeSpace - 4 * Bit_size2;
+            memcpy(page + PAGE_SIZE - Bit_size2, &newFreeSpace, Bit_size2);
+            memcpy(page + PAGE_SIZE - Bit_size2 * 3, &offset, Bit_size2);
+            memcpy(page + PAGE_SIZE - Bit_size2 * 4, &slotSize, Bit_size2);
+            memcpy(page + PAGE_SIZE - Bit_size2 * 2, &finalSlotCount, Bit_size2);
+        }else{
+            for(int i =0;i<slotCount;i++){
+                short slotOffSet=0;
+                memcpy(&slotOffSet,page+PAGE_SIZE-Bit_size2*(2*i+4)+Bit_size2,Bit_size2);
+                if(slotOffSet==-1){
+                    if(i<slotCount-1){
+                        bool flag = false;
+                        for (short j = i + 1; j < slotCount; j++) {
+                            short nextSlotOffset = 0;
+                            memcpy(&nextSlotOffset, page + PAGE_SIZE - Bit_size2 * (2 * j + 4) + Bit_size2,
+                                    Bit_size2);
+                            if (nextSlotOffset != -1) {
+                                memcpy(page + PAGE_SIZE - Bit_size2 * (2 * i + 4) + Bit_size2, &nextSlotOffset,
+                                        Bit_size2);
+                                flag = true;
+                                break;
+                            }
+                        }
+                        if (!flag) {
+                            if (i == 0) {
+                                short offset = 0;
+                                memcpy(page + PAGE_SIZE - Bit_size2 * 3, &offset, Bit_size2);
+                                memcpy(page + PAGE_SIZE - Bit_size2 * 4, &slotSize, Bit_size2);
+                            } else {
+                                short previousOffset;
+                                memcpy(&previousOffset, page + PAGE_SIZE - Bit_size2 * (2 * i + 2) + Bit_size2,
+                                       Bit_size2);
+                                short previousSize;
+                                memcpy(&previousSize, page + PAGE_SIZE - Bit_size2 * (2 * i + 2), Bit_size2);
+                                short newOffset = previousOffset + previousSize;
+                                memcpy(page + PAGE_SIZE - Bit_size2 * (2 * i + 4) + Bit_size2, &newOffset,
+                                       Bit_size2);
+                                memcpy(page + PAGE_SIZE - Bit_size2 * (2 * i + 4), &slotSize, Bit_size2);
+                            }
+                        }else{
+                            short previousOffset;
+                            memcpy(&previousOffset, page + PAGE_SIZE - Bit_size2 * (2 * i + 2) + Bit_size2,
+                                Bit_size2);
+                            short previousSize;
+                            memcpy(&previousSize, page + PAGE_SIZE - Bit_size2 * (2 * i + 2), Bit_size2);
+                            short newOffset = previousOffset + previousSize;
+                            memcpy(page + PAGE_SIZE - Bit_size2 * (2 * i + 4) + Bit_size2, &newOffset,
+                                Bit_size2);
+                            memcpy(page + PAGE_SIZE - Bit_size2 * (2 * i + 4), &slotSize, Bit_size2);
+                        }
+                    return i;
+                }
+            }
+        }
+        short previousOffset;
+        memcpy(&previousOffset, page + PAGE_SIZE - Bit_size2 * (2 * slotCount + 2) + Bit_size2,
+                Bit_size2);
+        short previousSize;
+        memcpy(&previousSize, page + PAGE_SIZE - Bit_size2 * (2 * slotCount + 2), Bit_size2);
+        short newOffset = previousOffset + previousSize;
+        memcpy(page + PAGE_SIZE - Bit_size2 * (2 * slotCount + 2) - Bit_size2, &newOffset, Bit_size2);
+        memcpy(page + PAGE_SIZE - Bit_size2 * (2 * slotCount + 2) - Bit_size2 * 2, &slotSize,
+                Bit_size2);
+        memcpy(page + PAGE_SIZE - sizeof(short) * 2, &finalSlotCount, sizeof(short));
+        freeSpace -= 2 * sizeof(short);//new directory
+        memcpy(page + PAGE_SIZE - sizeof(short), &freeSpace, sizeof(short));
+        }
+        return slotCount;
+    }
+
+    RC RecordBasedFileManager::inserRecordNewPage(FileHandle& fileHandle,const std::vector<Attribute>& recordDescriptor, RID &rid,Record *record_pointer){
+        
+        short slotSize = record_pointer->totalSize;
+        char * newPage= (char *) calloc(PAGE_SIZE,1);
+        short slotCount=0;
+
+        short targetSlot = getSlotTable(newPage,slotCount,slotSize);
+        if(targetSlot!=0){
+            if(newPage!=nullptr) free(newPage);
+            return -1;
+        }else{
+            short offset;
+            memcpy(newPage+offset, record_pointer->record,record_pointer->totalSize);
+
+            RC status = fileHandle.appendPage(newPage);
+            if(status==-1){
+                if(newPage!=nullptr) free(newPage);
+                return -1;
+            }
+            rid.pageNum=fileHandle.getNumberOfPages()-1;
+            rid.slotNum=0;
+            if(newPage!=nullptr) free(newPage);
+            return 0;
+        }
+        
+    }
+
+    RC RecordBasedFileManager::insertRecordInPage(FileHandle& fileHandle,const std::vector<Attribute>& recordDescriptor, int pageID, RID &rid,Record *record_pointer){
+        char *loadPage = (char *) calloc(PAGE_SIZE,1);
+        // Load the page to memory
+        RC status = fileHandle.readPage(pageID,loadPage);
+        if(status ==-1 ){
+            if(loadPage!=nullptr){free(loadPage);}
+            return -1;
+        }
+        // Get free space
+        short freespace;
+        memcpy(&freespace,(char *)loadPage + PAGE_SIZE - Bit_size2, Bit_size2);
+
+        short slotSize = record_pointer->totalSize;
+        short needSpace = slotSize + Bit_size2*2;
+
+        if(needSpace<=freespace){
+            short slotCount;
+            memcpy(&slotCount,loadPage+PAGE_SIZE-Bit_size2*2,Bit_size2);
+
+            // Get targetSlot
+            short targetSlot= getSlotTable(loadPage,slotCount,slotSize);
+            short newSlotcount;
+            memcpy(&newSlotcount,loadPage+PAGE_SIZE-Bit_size2*2,Bit_size2);
+             
+            // If the newSlotCount is same as old then we are using delted slot
+            // STILL NOT CLEAR
+            if(slotCount==newSlotcount){
+                short targetOffset;
+                memcpy(&targetOffset, loadPage + PAGE_SIZE - Bit_size2*(SLOT_SIZE *targetSlot+4)+ Bit_size2,Bit_size2);
+                if(targetSlot<slotCount-1){
+                    shiftSlots(targetOffset+slotSize,targetSlot+1,slotCount,loadPage);
+                }
+                memcpy(loadPage+targetOffset, record_pointer->record,record_pointer->totalSize);
+            }else{
+                short lastOffset;
+                memcpy(&lastOffset, loadPage + PAGE_SIZE - Bit_size2 * (SLOT_SIZE * slotCount + 2) + Bit_size2,Bit_size2);
+                short lastLength;
+                memcpy(&lastLength, loadPage + PAGE_SIZE - Bit_size2 * (SLOT_SIZE * slotCount + 2), Bit_size2);
+                short offset = lastOffset + lastLength;
+                memcpy(loadPage + offset, record_pointer->record, record_pointer->totalSize);
+            }
+
+            // Flush the loaded page post modification
+            status = fileHandle.writePage(pageID,loadPage);
+            if(status == -1){
+                if(loadPage!=nullptr) free(loadPage);
+                return -1;
+            }
+
+            // Success writing update the directory
+            rid.pageNum=pageID;
+            rid.slotNum=targetSlot;
+            if(loadPage!=nullptr) free(loadPage);
+            return 0;
+        }
+        // No space available in given page
+        return -1;
+    }
 } // namespace PeterDB
 
