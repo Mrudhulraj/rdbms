@@ -8,8 +8,6 @@
 #include <cmath>
 
 namespace PeterDB {
-#define SLOT_PER_PAGE 20
-#define SLOT_SIZE 32
     // Record ID
     typedef struct {
         unsigned pageNum;           // page number
@@ -42,19 +40,19 @@ namespace PeterDB {
     typedef struct Record{
         // Start of Record
         short attribCount;
-        int totalSize;
         int dataoffset,offset;
         int fieldoffset;
         int nullIndicatorSize;
+        int recordSize;
         char *nullIndicatorArray;
         char *record;
         // End of Record
-        Record(int i) : attribCount(i), totalSize(0), dataoffset(0),offset(0),fieldoffset(0) {
-            nullIndicatorSize = (int)ceil(attribCount/8.0);
-            nullIndicatorArray = new char[nullIndicatorSize];
-            memset(nullIndicatorArray,0,nullIndicatorSize);
-            record= nullptr;
-        }
+        explicit Record(size_t count)
+            : attribCount(static_cast<short>(count)),
+              nullIndicatorSize(static_cast<int>(ceil(count / 8.0))),
+              nullIndicatorArray(new char[nullIndicatorSize]()),
+              record(nullptr),
+              recordSize(0) {}
         ~Record(){
             if (nullIndicatorArray) delete[] nullIndicatorArray;
             if (record) delete[] record;
