@@ -53,7 +53,7 @@ namespace PeterDBTesting {
         ASSERT_EQ(rm.deleteCatalog(), success) << "Deleting the Catalog should succeed.";
 
     }
-
+    // Failed
     TEST_F(RM_Tuple_Test, get_attributes) {
         // Functions Tested
         // 1. getAttributes
@@ -75,7 +75,7 @@ namespace PeterDBTesting {
         ASSERT_EQ(attrs[3].length, 4) << "Attribute is not correct.";
 
     }
-
+    // Failed
     TEST_F(RM_Tuple_Test, insert_and_read_tuple) {
         // Functions tested
         // 1. Insert Tuple
@@ -119,7 +119,7 @@ namespace PeterDBTesting {
         // Check the returned tuple
         ASSERT_EQ(memcmp(inBuffer, outBuffer, tupleSize), 0) << "The returned tuple is not the same as the inserted.";
     }
-
+    //FAiled
     TEST_F(RM_Tuple_Test, insert_and_delete_and_read_tuple) {
         // Functions Tested
         // 1. Insert tuple
@@ -165,7 +165,7 @@ namespace PeterDBTesting {
         ASSERT_NE(memcmp(inBuffer, outBuffer, tupleSize), 0) << "The returned tuple should not match the inserted.";
 
     }
-
+    // Failes
     TEST_F(RM_Tuple_Test, insert_and_update_and_read_tuple) {
         // Functions Tested
         // 1. Insert Tuple
@@ -221,7 +221,7 @@ namespace PeterDBTesting {
                                     << "The returned tuple is not the same as the updated.";
 
     }
-
+    //FAiles
     TEST_F(RM_Tuple_Test, read_attribute) {
         // Functions Tested
         // 1. Insert tuples
@@ -264,7 +264,7 @@ namespace PeterDBTesting {
         ASSERT_EQ(age, returnedAge) << "The returned age does not match the inserted.";
 
     }
-
+    // FAiled
     TEST_F(RM_Tuple_Test, delete_table) {
         // Functions Tested
         // 0. Insert tuple;
@@ -317,7 +317,7 @@ namespace PeterDBTesting {
         destroyFile = false; // the table is already deleted.
 
     }
-
+    // FAiled
     TEST_F(RM_Scan_Test, simple_scan) {
         // Functions Tested
         // 1. Simple scan

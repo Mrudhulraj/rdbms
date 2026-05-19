@@ -42,6 +42,7 @@ namespace PeterDB {
         unsigned appendPageCounter;
 
         FILE *fd = nullptr;
+        std::string fileName;
 
         FileHandle();                                                       // Default constructor
         ~FileHandle();                                                      // Destructor

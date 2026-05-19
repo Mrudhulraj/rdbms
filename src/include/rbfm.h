@@ -2,19 +2,19 @@
 #define _rbfm_h_
 
 #include <vector>
-
-#include "pfm.h"
+#include <string>
 #include <cstring>
-#include <cmath>
+#include <cstdint>
+#include "pfm.h"
 
 namespace PeterDB {
-    // Record ID
+
     typedef struct {
-        unsigned pageNum;           // page number
-        unsigned short slotNum;     // slot number in the page
+        unsigned pageNum;
+        unsigned short slotNum;
     } RID;
 
-    // Attribute
+
     typedef enum {
         TypeInt = 0, TypeReal, TypeVarChar
     } AttrType;
@@ -22,53 +22,19 @@ namespace PeterDB {
     typedef unsigned AttrLength;
 
     typedef struct Attribute {
-        std::string name;  // attribute name
-        AttrType type;     // attribute type
-        AttrLength length; // attribute length
-    } Atribute;
+        std::string name;
+        AttrType type;
+        AttrLength length;
+    } Attribute;
 
-    typedef struct SlotDirectory{
-        int offset;
-        int length;
-    } SlotDirectory;
-
-    typedef struct SlotHeader{
-        int freeSpacePointer;
-        int slotTotal;
-    } SlotHeader;
-
-    typedef struct Record{
-        // Start of Record
-        short attribCount;
-        int dataoffset,offset;
-        int fieldoffset;
-        int nullIndicatorSize;
-        int recordSize;
-        char *nullIndicatorArray;
-        char *record;
-        // End of Record
-        explicit Record(size_t count)
-            : attribCount(static_cast<short>(count)),
-              nullIndicatorSize(static_cast<int>(ceil(count / 8.0))),
-              nullIndicatorArray(new char[nullIndicatorSize]()),
-              record(nullptr),
-              recordSize(0) {}
-        ~Record(){
-            if (nullIndicatorArray) delete[] nullIndicatorArray;
-            if (record) delete[] record;
-        }
-
-    }Record;
-
-    // Comparison Operator (NOT needed for part 1 of the project)
     typedef enum {
-        EQ_OP = 0, // no condition// =
-        LT_OP,      // <
-        LE_OP,      // <=
-        GT_OP,      // >
-        GE_OP,      // >=
-        NE_OP,      // !=
-        NO_OP       // no condition
+        EQ_OP = 0,
+        LT_OP,
+        LE_OP,
+        GT_OP,
+        GE_OP,
+        NE_OP,
+        NO_OP
     } CompOp;
 
 
@@ -76,16 +42,14 @@ namespace PeterDB {
     * The scan iterator is NOT required to be implemented for Project 1 *
     ********************************************************************/
 
-# define RBFM_EOF (-1)  // end of a scan operator
+# define RBFM_EOF (-1)
 
-    //  RBFM_ScanIterator is an iterator to go through records
-    //  The way to use it is like the following:
-    //  RBFM_ScanIterator rbfmScanIterator;
-    //  rbfm.open(..., rbfmScanIterator);
-    //  while (rbfmScanIterator(rid, data) != RBFM_EOF) {
-    //    process the data;
-    //  }
-    //  rbfmScanIterator.close();
+
+    const uint16_t TOMBSTONE_MARKER = 0xFFFE;
+
+    const uint16_t DELETED_MARKER = 0xFFFF;
+
+
 
     class RBFM_ScanIterator {
     public:
@@ -93,12 +57,21 @@ namespace PeterDB {
 
         ~RBFM_ScanIterator() = default;;
 
-        // Never keep the results in the memory. When getNextRecord() is called,
-        // a satisfying record needs to be fetched from the file.
-        // "data" follows the same format as RecordBasedFileManager::insertRecord().
-        RC getNextRecord(RID &rid, void *data) { return RBFM_EOF; };
+        RC getNextRecord(RID &rid, void *data);
 
-        RC close() { return -1; };
+        RC close();
+
+        FileHandle *fileHandle = nullptr;
+        std::vector<Attribute> recordDescriptor;
+        std::string conditionAttribute;
+        CompOp compOp;
+        std::vector<unsigned char> value;
+        bool hasValue = false;
+        std::vector<std::string> attributeNames;
+
+        unsigned currentPageNum = 0;
+        unsigned short currentSlotNum = 0;
+        bool isOpen = false;
     };
 
     class RecordBasedFileManager {
@@ -113,53 +86,33 @@ namespace PeterDB {
 
         RC closeFile(FileHandle &fileHandle);                               // Close a record-based file
 
-        //  Format of the data passed into the function is the following:
-        //  [n byte-null-indicators for y fields] [actual value for the first field] [actual value for the second field] ...
-        //  1) For y fields, there is n-byte-null-indicators in the beginning of each record.
-        //     The value n can be calculated as: ceil(y / 8). (e.g., 5 fields => ceil(5 / 8) = 1. 12 fields => ceil(12 / 8) = 2.)
-        //     Each bit represents whether each field value is null or not.
-        //     If k-th bit from the left is set to 1, k-th field value is null. We do not include anything in the actual data part.
-        //     If k-th bit from the left is set to 0, k-th field contains non-null values.
-        //     If there are more than 8 fields, then you need to find the corresponding byte first,
-        //     then find a corresponding bit inside that byte.
-        //  2) Actual data is a concatenation of values of the attributes.
-        //  3) For Int and Real: use 4 bytes to store the value;
-        //     For Varchar: use 4 bytes to store the length of characters, then store the actual characters.
-        //  !!! The same format is used for updateRecord(), the returned data of readRecord(), and readAttribute().
-        // For example, refer to the Q8 of Project 1 wiki page.
 
-        // Insert a record into a file
+
         RC insertRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const void *data,
                         RID &rid);
 
-        // Read a record identified by the given rid.
-        RC
-        readRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const RID &rid, void *data);
 
-        // Print the record that is passed to this utility method.
-        // This method will be mainly used for debugging/testing.
-        // The format is as follows:
-        // field1-name: field1-value  field2-name: field2-value ... \n
-        // (e.g., age: 24  height: 6.1  salary: 9000
-        //        age: NULL  height: 7.5  salary: 7500)
+        RC readRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const RID &rid, void *data);
+
+        RC readRawRecord(FileHandle &fileHandle, const RID &rid, void *data);
+
         RC printRecord(const std::vector<Attribute> &recordDescriptor, const void *data, std::ostream &out);
 
         /*****************************************************************************************************
         * IMPORTANT, PLEASE READ: All methods below this comment (other than the constructor and destructor) *
         * are NOT required to be implemented for Project 1                                                   *
         *****************************************************************************************************/
-        // Delete a record identified by the given rid.
+
         RC deleteRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const RID &rid);
 
-        // Assume the RID does not change after an update
+
         RC updateRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const void *data,
                         const RID &rid);
 
-        // Read an attribute given its name and the rid.
         RC readAttribute(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const RID &rid,
                          const std::string &attributeName, void *data);
 
-        // Scan returns an iterator to allow the caller to go through the results one by one.
+
         RC scan(FileHandle &fileHandle,
                 const std::vector<Attribute> &recordDescriptor,
                 const std::string &conditionAttribute,
@@ -167,11 +120,10 @@ namespace PeterDB {
                 const void *value,                    // used in the comparison
                 const std::vector<std::string> &attributeNames, // a list of projected attributes
                 RBFM_ScanIterator &rbfm_ScanIterator);
-        // Insert record in a page
-        void shiftSlots(short targetOffset, short begin, short end, char *&page);
-        short getSlotTable(char *page,short &slotCount,short &slotSize);
-        RC insertRecordInPage(FileHandle& fileHandle,const std::vector<Attribute>& recordDescriptor, int pageID, RID &rid,Record *record_pointer);
-        RC inserRecordNewPage(FileHandle& fileHandle,const std::vector<Attribute>& recordDescriptor, RID &rid,Record *record_pointer);
+
+
+        static int getRecordSize(const std::vector<Attribute> &recordDescriptor, const void *data);
+
     protected:
         RecordBasedFileManager();                                                   // Prevent construction
         ~RecordBasedFileManager();                                                  // Prevent unwanted destruction

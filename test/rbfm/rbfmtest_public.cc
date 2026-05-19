@@ -238,6 +238,7 @@ namespace PeterDBTesting {
         }
     }
 
+    //Failed
     TEST_F(RBFM_Test, delete_records) {
         // Functions tested
         // 1. Create Record-Based File
@@ -327,7 +328,7 @@ namespace PeterDBTesting {
         // Compare whether the two memory blocks are the same
         ASSERT_EQ(memcmp(inBuffer, outBuffer, recordSize), 0) << "The returned record should match the inserted.";
     }
-
+    // Failed
     TEST_F(RBFM_Test, update_records) {
         // Functions tested
         // 1. Create Record-Based File
@@ -400,7 +401,7 @@ namespace PeterDBTesting {
         ASSERT_NE(rbfm.readRecord(fileHandle, recordDescriptor, shortRID, outBuffer), success)
                                     << "Read a deleted record should not success.";
     }
-
+    // Failed
     TEST_F(RBFM_Test_2, varchar_compact_size) {
         // Checks whether VarChar is implemented correctly or not.
         //
@@ -671,7 +672,7 @@ namespace PeterDBTesting {
         destroyFile = false;
 
     }
-
+    // Failed
     TEST_F(RBFM_Test_2, read_records_with_selected_nulls) {
 
         PeterDB::RID rid;
@@ -914,7 +915,7 @@ namespace PeterDBTesting {
 
         destroyFile = true;
     }
-
+    // To test these both
     TEST_F(RBFM_Test_2, insert_massive_records) {
         // Functions Tested:
         // 1. Create File
