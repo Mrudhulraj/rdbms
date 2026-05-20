@@ -129,9 +129,17 @@ namespace PeterDB {
         ~RecordBasedFileManager();                                                  // Prevent unwanted destruction
         RecordBasedFileManager(const RecordBasedFileManager &);                     // Prevent construction by copying
         RecordBasedFileManager &operator=(const RecordBasedFileManager &);          // Prevent assignment
-
+    
     };
 
+    // #define SLOT_SIZE_NEW sizeof(std::pair<unsigned, unsigned>)
+    #define FLOAT_DIFF 0.0000001
+    enum pageInfo {
+        INFO_OFFSET = 0,
+        DATA_OFFSET,
+        SLOT_NUM,
+        PAGE_INFO_NUM
+    };
 } // namespace PeterDB
 
 #endif // _rbfm_h_
