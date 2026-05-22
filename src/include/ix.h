@@ -136,8 +136,6 @@ namespace PeterDB {
         int getBTreeRoot();
         void setBTreeRoot(unsigned int num);
         RC readPage(PageNum pageNum, void *data);                           // Get a specific page
-        RC writePage(PageNum pageNum, const void *data);                    // Write a specific page
-        RC appendPage(const void *data);                                    // Append a specific page
 
         char* rootPage;
     };

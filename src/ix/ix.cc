@@ -37,18 +37,12 @@ namespace PeterDB {
 
     void IXFileHandle::setBTreeRoot(unsigned num){
         memcpy(rootPage, &num, sizeof(int));
-        writePage(0, rootPage);
+        fileHandle.writePage(0, rootPage);
     }
 
     RC IXFileHandle::readPage(PageNum pageNum, void *data) {
         memset(data, 0, PAGE_SIZE);
         return fileHandle.readPage(pageNum, data);
-    }
-    RC IXFileHandle::writePage(PageNum pageNum, const void *data) {
-        return fileHandle.writePage(pageNum, data);
-    }
-    RC IXFileHandle::appendPage(const void *data) {
-        return fileHandle.appendPage(data);
     }
     
     IndexManager &IndexManager::instance() {
@@ -86,7 +80,7 @@ namespace PeterDB {
             memset(data, 0, PAGE_SIZE);
             root = 1;
             memcpy(data, &root, sizeof(int));
-            ixFileHandle.appendPage(data);
+            ixFileHandle.fileHandle.appendPage(data);
 
             Leaf::createLeaf(data, NULL_NODE, NULL_NODE, NULL_NODE);
             int* info = new int [TREE_NODE_SIZE];
@@ -94,7 +88,7 @@ namespace PeterDB {
             info[NODE_TYPE] = ROOT;
             Tool::writeInfo(data, info);
             Leaf::insertEntry(data, attribute, entry, const_cast<RID &>(rid));
-            ixFileHandle.appendPage(data);
+            ixFileHandle.fileHandle.appendPage(data);
             ixFileHandle.setBTreeRoot(1);           // The root is initially page 1
             delete [] data;
             delete [] info;
@@ -351,13 +345,13 @@ namespace PeterDB {
                     int newPageNum = ixFileHandle.fileHandle.getNumberOfPages();
                     info[NEXT] = newPageNum;
                     Tool::writeInfo(data, info);
-                    ixFileHandle.appendPage(newPage);
+                    ixFileHandle.fileHandle.appendPage(newPage);
 
                     if(Tool::compare(child->key, middleKey, attr)<0){
                         Node::insertKey(data, *child, attr);
                     } else {
                         Node::insertKey(newPage, *child, attr);
-                        ixFileHandle.writePage(newPageNum, newPage);
+                        ixFileHandle.fileHandle.writePage(newPageNum, newPage);
                     }
 
                     int* newInfo = new int [TREE_NODE_SIZE];
@@ -382,7 +376,7 @@ namespace PeterDB {
                         memcpy(entry1.key, middleKey, keyLen);
                         Node::appendKey(root, entry1, attr);
 
-                        ixFileHandle.appendPage(root);
+                        ixFileHandle.fileHandle.appendPage(root);
                         ixFileHandle.setBTreeRoot(root_num);
                         info[NODE_TYPE] = NODE;
                         info[PARENT] = root_num;
@@ -390,7 +384,7 @@ namespace PeterDB {
 
                         newInfo[PARENT] = root_num;
                         Tool::writeInfo(newPage, newInfo);
-                        ixFileHandle.writePage(newPageNum, newPage);
+                        ixFileHandle.fileHandle.writePage(newPageNum, newPage);
                         delete [] entry1.key;
                         delete [] root;
                     }
@@ -448,7 +442,7 @@ namespace PeterDB {
                     memcpy(entry1.key, newPage+newSlot.offset, newSlot.len);
                     Node::appendKey(root, entry1, attr);
 
-                    ixFileHandle.appendPage(root);
+                    ixFileHandle.fileHandle.appendPage(root);
                     ixFileHandle.setBTreeRoot(newPageNum);
                     // Change Parent pointer
                     info[NODE_TYPE] = LEAF;
@@ -471,7 +465,7 @@ namespace PeterDB {
 
                 info[NEXT] = newPageNum;
                 Tool::writeInfo(data, info);
-                ixFileHandle.appendPage(newPage);
+                ixFileHandle.fileHandle.appendPage(newPage);
 
                 delete [] newPage;
                 delete [] newInfo;
@@ -479,7 +473,7 @@ namespace PeterDB {
                 delete [] info;
             }
         }
-        ixFileHandle.writePage(pageNum, data);
+        ixFileHandle.fileHandle.writePage(pageNum, data);
         delete [] data;
     }
 
@@ -499,7 +493,7 @@ namespace PeterDB {
                 delete [] data;
                 return rc;
             }
-            ixFileHandle.writePage(pageNum, data);
+            ixFileHandle.fileHandle.writePage(pageNum, data);
         }
         delete [] data;
         return 0;
@@ -655,7 +649,8 @@ namespace PeterDB {
         int d = count/2;
         auto slot = Tool::getSlot(data, d);
 
-        int len = slot.offset+slot.len;
+        // include the child pointer (sizeof(int)) that follows the key in internal nodes
+        int len = slot.offset + slot.len + sizeof(int);
         auto dataLen = info[DATA_OFFSET]-len;
         auto infoLen = Slot_Size*(count-d-1);
 
@@ -686,7 +681,7 @@ namespace PeterDB {
     int Node::searchPage(char *page, Attribute attribute, char *key) {
         int pos = 0, len = 0, i = 0;
         Tool::search(page, attribute, key, pos, i, len);
-        float diff = Tool::compare(key, page+pos, attribute);
+                float diff = Tool::compare(key, page+pos, attribute);
         if(diff==0){
             pos+=len+sizeof(int);
         }
