@@ -123,6 +123,7 @@ namespace PeterDB{
         if(rbfm.openFile("Tables", fh_t) != 0){
             return -1;
         }
+        rbfm.destroyFile(tableName);
         if(rbfm.createFile(tableName) != 0){
             rbfm.closeFile(fh_t); 
             return -1;
@@ -705,15 +706,32 @@ namespace PeterDB{
 
     RC RelationManager::destroyIndex(const std::string &tableName, const std::string &attributeName){
         if(!containAttribute(tableName, attributeName)){
-            std::cout<< "No such attribute in "<< tableName << std::endl;
-            return -1;
+        return -1;
         }
-        std::string indexName = getIndexName(tableName, attributeName);
-        IndexManager& indexManager = IndexManager::instance();
-        indexManager.destroyFile(indexName);
-        
-        std::string indexTableName = getIndexTableName(tableName);
-        indexManager.destroyFile(indexTableName);
+        // Destroy the .idx file itself
+        std::string indexName = tableName + "_" + attributeName + ".idx";
+        IndexManager::instance().destroyFile(indexName);
+
+        // Remove only this attribute's record from the tracking file
+        std::string indexTableName = tableName + "Indices";
+        FileHandle fh;
+        if(rbfm.openFile(indexTableName, fh) != 0) return 0; // already gone, that's fine
+
+        int attrNameLen = attributeName.length();
+        char value[PAGE_SIZE];
+        memcpy(value, &attrNameLen, 4);
+        memcpy(value + 4, attributeName.c_str(), attrNameLen);
+
+        RBFM_ScanIterator iter;
+        std::vector<std::string> proj = {"attr-name"};
+        if(rbfm.scan(fh, Index_Descriptor, "attr-name", EQ_OP, value, proj, iter) == 0){
+            RID rid; char data[PAGE_SIZE];
+            if(iter.getNextRecord(rid, data) != RBFM_EOF){
+                rbfm.deleteRecord(fh, Index_Descriptor, rid);
+            }
+            iter.close();
+        }
+        rbfm.closeFile(fh);
         return 0;
     }
 

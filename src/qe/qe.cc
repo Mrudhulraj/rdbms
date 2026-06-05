@@ -445,7 +445,7 @@ namespace PeterDB {
         }
     }
 
-        RC Aggregate::getNextWithGroup(void* data) {
+    RC Aggregate::getNextWithGroup(void* data) {
         static auto iter = groupMap.begin();
         char* val = new char [PAGE_SIZE];
         while(iter!=groupMap.end()){
