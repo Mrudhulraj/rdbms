@@ -5,6 +5,7 @@
 #include <string>
 #include <cstring>
 #include <cstdint>
+#include <limits>
 #include "pfm.h"
 
 namespace PeterDB {
@@ -37,6 +38,29 @@ namespace PeterDB {
         NO_OP
     } CompOp;
 
+    #define FIELD_NUM_SIZE sizeof(short)
+    #define INDEX_SIZE 2
+    class Record {
+    public:
+        Record(const std::vector<Attribute> &recordDescriptor,
+               const void *data, RID &rid);
+        ~Record();
+        bool isNull(int);
+        const char* getRecord() const;
+        void getData(std::vector<Attribute> &recordDescriptor, char* data);
+        unsigned getSize(){
+            return size - FIELD_NUM_SIZE-INDEX_SIZE*this->fieldNum;
+        }
+        RID rid;
+        short int  fieldNum;
+        short int  size;
+        short int* index;
+        void buildRecord(const std::vector<Attribute> &descriptor, const void* data);
+        char* flag;
+        char* data;
+
+        void getAttribute(std::string attrName, std::vector<Attribute> attrs, char *data);
+    };
 
     /********************************************************************
     * The scan iterator is NOT required to be implemented for Project 1 *
@@ -112,6 +136,7 @@ namespace PeterDB {
         RC readAttribute(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const RID &rid,
                          const std::string &attributeName, void *data);
 
+        int getAttrPos(const std::vector<Attribute> &recordDescriptor, char* recordData, short id);
 
         RC scan(FileHandle &fileHandle,
                 const std::vector<Attribute> &recordDescriptor,

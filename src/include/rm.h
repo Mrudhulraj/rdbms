@@ -5,9 +5,31 @@
 #include <vector>
 
 #include "src/include/rbfm.h"
+#include "src/include/ix.h"
+#define TABLES_TUPLE_SIZE 50*2+4*3+1
+#define COLUMNS_TUPLE_SIZE 50+4*5+1
+#define INDEX_TUPLE_SIZE 50*2+4*3+1
 
 namespace PeterDB {
 #define RM_EOF (-1)  // end of a scan operator
+
+    const std::vector<Attribute> Index_Descriptor = {
+            {
+                    "table-id",
+                    TypeInt,
+                    (AttrLength)4
+            },
+            {
+                    "table-name",
+                    TypeVarChar,
+                    (AttrLength)50
+            },
+            {
+                    "attr-name",
+                    TypeVarChar,
+                    (AttrLength)50
+            }
+    };
 
     class RM_ScanIterator{
     public:
@@ -26,6 +48,9 @@ namespace PeterDB {
         ~RM_IndexScanIterator() = default;
         RC getNextEntry(RID &rid, void *key);
         RC close();
+
+        IX_ScanIterator iter;
+        IXFileHandle ixFileHandle;
     };
 
     struct AttrSort{
@@ -52,6 +77,7 @@ namespace PeterDB {
         RC readTuple(const std::string &tableName, const RID &rid, void *data);
         RC printTuple(const std::vector<Attribute> &attrs, const void *data, std::ostream &stream);
         RC readAttribute(const std::string &tableName, const RID &rid, const std::string &attributeName, void *data);
+        void buildIndexTuple(int id, const std::string &tableName, const std::string &attrName, char *tuple);
 
         RC scan(const std::string &tableName,
                 const std::string &conditionAttribute,
@@ -64,6 +90,7 @@ namespace PeterDB {
         RC addAttribute(const std::string &tableName, const Attribute &attr);
         RC createIndex(const std::string &tableName, const std::string &attributeName);
         RC destroyIndex(const std::string &tableName, const std::string &attributeName);
+        bool containAttribute(const std::string &tableName, const std::string &attrbuteName);
         RC indexScan(const std::string &tableName, const std::string &attributeName, const void *lowKey, const void *highKey, bool lowKeyInclusive, bool highKeyInclusive, RM_IndexScanIterator &rm_IndexScanIterator);
 
     protected:

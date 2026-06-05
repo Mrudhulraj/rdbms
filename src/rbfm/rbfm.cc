@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <vector>
 #include <algorithm>
+#include "limits.h"
 
 static std::unordered_map<std::string, std::vector<uint16_t>> freeSpaceCache;
 
@@ -746,5 +747,115 @@ namespace PeterDB {
         currentSlotNum = 0;
         return 0;
     }
+
+    int RecordBasedFileManager::getAttrPos(const std::vector<Attribute> &recordDescriptor, char* recordData, short id){
+        short int flag_size = std::ceil( static_cast<double>(recordDescriptor.size()) /CHAR_BIT);
+        auto indexPos = recordData+FIELD_NUM_SIZE+flag_size;
+        auto attrIndexPos = indexPos+INDEX_SIZE*id;
+        int offset = 0;
+        memcpy(&offset, attrIndexPos, INDEX_SIZE);
+        return offset;
+    }
+
+    Record::Record(const std::vector<Attribute> &recordDescriptor, const void *val, RID &rid) {
+        fieldNum = recordDescriptor.size();
+        flag = (char*)val;
+        buildRecord(recordDescriptor, val);
+    }
+
+    Record::~Record() {
+        this->size = 0;
+//        delete [] data;
+//        delete [] index;
+    }
+
+    bool Record::isNull(int fieldNum) {
+        int bytes = fieldNum / CHAR_BIT;
+        int bits = fieldNum % CHAR_BIT;
+
+        return flag[bytes] >> (7 - bits) & 1;
+    }
+    void Record::buildRecord(const std::vector<Attribute> &descriptor, const void* value) {
+        short int flag_size = std::ceil( static_cast<double>(descriptor.size()) /CHAR_BIT);
+        char* ptr = (char*)value+flag_size;
+        short int offset = FIELD_NUM_SIZE+flag_size + INDEX_SIZE * fieldNum;
+        short int totalSize = 0;
+        index = new short [fieldNum];
+        memset(index, 0, sizeof(short)*fieldNum);
+        for (int i = 0; i < fieldNum; ++i) {
+            index[i] = offset + totalSize;
+            if ( descriptor[i].type == TypeInt && !isNull(i) ) {
+                totalSize+=sizeof(int);
+                ptr+=sizeof(int);
+            }
+            else if (descriptor[i].type == TypeReal && !isNull(i)) {
+                totalSize+=sizeof(float);
+                ptr += sizeof(float);
+            }
+            else if (descriptor[i].type == TypeVarChar && !isNull(i)) {
+                int varCharSize;
+                memcpy(&varCharSize, ptr, sizeof(int));
+                ptr +=  sizeof(int) + varCharSize;
+                totalSize += sizeof(int) + varCharSize;
+            }
+        }
+
+        size = sizeof(short int)+flag_size + INDEX_SIZE*fieldNum + totalSize;
+        data = new char [size];
+        memset(data, 0, size);
+        short int recordOffset = 0;
+        // # of fields
+        memcpy(data+recordOffset, &fieldNum, FIELD_NUM_SIZE);
+        recordOffset += FIELD_NUM_SIZE;
+
+        // Indicator
+        memcpy(data + recordOffset, value, flag_size);
+        recordOffset += flag_size;
+
+        // indexing
+        memcpy(data + recordOffset, index, INDEX_SIZE * fieldNum);
+        recordOffset += INDEX_SIZE * fieldNum;
+
+        // content
+        memcpy(data + recordOffset, (char*)value+flag_size, totalSize);
+    }
+
+    void Record::getData(std::vector<Attribute> &descriptor, char* data) {
+        short int flag_size = std::ceil( static_cast<double>(descriptor.size()) /CHAR_BIT);
+        auto offset = FIELD_NUM_SIZE+flag_size+INDEX_SIZE*this->fieldNum;
+        memcpy(data, this->data+FIELD_NUM_SIZE, flag_size);
+        memcpy(data+flag_size, this->data+offset, size-offset);
+    }
+
+    void Record::getAttribute(std::string attrName, std::vector<Attribute> attrs, char *data) {
+        int id=0;
+        RecordBasedFileManager& rbfm = RecordBasedFileManager::instance();
+        for(;id<attrs.size();id++){
+            if(attrs[id].name==attrName)break;
+        }
+        if(!isNull(id)){
+            int offset = rbfm.getAttrPos(attrs, this->data, id);
+            auto attrPos = this->data+offset;
+            switch (attrs.at(id).type) {
+                case TypeInt:
+                case TypeReal:
+                {
+                    memcpy((char*)data+1, attrPos, sizeof(float));
+                    return;
+                }
+                case TypeVarChar:
+                {
+                    int size = 0;
+                    memcpy(&size, attrPos, sizeof(int));
+                    memcpy((char*)data+1, &size, sizeof(int));
+                    memcpy((char*)data+1+sizeof(int), attrPos+sizeof(int), size);
+                    return;
+                }
+            }
+        }
+        char null = -128;
+        memcpy(data, &null, sizeof(char));
+    }
+
 
 } // namespace PeterDB

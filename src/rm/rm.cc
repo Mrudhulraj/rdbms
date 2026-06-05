@@ -164,6 +164,30 @@ namespace PeterDB{
         int table_id = getTableID(tableName);
         if(table_id < 0) return -1;
 
+        // ── Destroy all index files tracked for this table ────────────────
+        std::string indexTableName = tableName + "Indices";   // inline, no helper needed
+        FileHandle ixTblFh;
+        if(rbfm.openFile(indexTableName, ixTblFh) == 0) {
+            RBFM_ScanIterator ixIter;
+            std::vector<std::string> ixProj = {"attr-name"};
+            if(rbfm.scan(ixTblFh, Index_Descriptor, "", NO_OP, nullptr, ixProj, ixIter) == 0) {
+                RID rid; char data[PAGE_SIZE];
+                IndexManager &ixm = IndexManager::instance();
+                while(ixIter.getNextRecord(rid, data) != RBFM_EOF) {
+                    int offset = 1;  // skip null indicator byte
+                    int nameLen; memcpy(&nameLen, data + offset, 4); offset += 4;
+                    std::string attrName(data + offset, nameLen);
+                    std::string idxFile = tableName + "_" + attrName + ".idx";  // inline
+                    ixm.destroyFile(idxFile);
+                }
+                ixIter.close();
+            }
+            rbfm.closeFile(ixTblFh);
+            rbfm.destroyFile(indexTableName);
+        }
+        // ─────────────────────────────────────────────────────────────────
+
+        // Delete the table's row from Tables
         FileHandle fh_t;
         if(rbfm.openFile("Tables", fh_t) == 0){
             RBFM_ScanIterator rbfm_iter;
@@ -179,6 +203,7 @@ namespace PeterDB{
             rbfm.closeFile(fh_t);
         }
 
+        // Delete all column rows for this table from Columns
         FileHandle fh_c;
         if(rbfm.openFile("Columns", fh_c) == 0){
             RBFM_ScanIterator rbfm_iter;
@@ -485,6 +510,25 @@ namespace PeterDB{
         return rbfm.scan(rm_ScanIterator.fh, fullAttrs, conditionAttribute, compOp, value, attributeNames, rm_ScanIterator.rbfm_iter);
     }
 
+    void RelationManager::buildIndexTuple(int id, const std::string &tableName, const std::string &attrName, char *tuple) {
+        unsigned tableNameSize = tableName.size();
+        unsigned attrNameSize = attrName.size();
+        char nullpart = 0;
+        auto offset = 0;
+
+        memcpy(tuple+offset, &nullpart, 1);
+        offset+=1;
+        memcpy(tuple+offset, &id, sizeof(int));
+        offset+=sizeof(int);
+        memcpy(tuple+offset, &tableNameSize, sizeof(int));
+        offset+=sizeof(int);
+        memcpy(tuple+offset, tableName.c_str(), tableNameSize);
+        offset+=tableNameSize;
+        memcpy(tuple+offset, &attrNameSize, sizeof(int));
+        offset+=sizeof(int);
+        memcpy(tuple+offset, attrName.c_str(), attrNameSize);
+    }
+
     RC RM_ScanIterator::getNextTuple(RID &rid, void *data){
         return rbfm_iter.getNextRecord(rid, data);
     }
@@ -572,24 +616,137 @@ namespace PeterDB{
         return rc;
     }
 
+    static std::string getIndexName(const std::string &tableName, const std::string &attrName) {
+        return tableName + "_" + attrName + ".idx";
+    }
+
+    static std::string getIndexTableName(const std::string &tableName) {
+        return tableName+"Indices";
+    }
+
+    static std::string createIndexFile(const std::string &fileName, const std::string &attribName){
+        return fileName+'_'+attribName+".idx";
+    }
+    
+    bool RelationManager::containAttribute(const std::string &tableName, const std::string &attrbuteName) {
+        std::vector<Attribute> attrs;
+        getAttributes(tableName, attrs);
+        for(int i=0;i<attrs.size();i++){
+            if(attrs.at(i).name==attrbuteName){
+                return true;
+            }
+        }
+        return false;
+    }
+
     RC RelationManager::createIndex(const std::string &tableName, const std::string &attributeName){
-        return -1;
+
+        if(!containAttribute(tableName, attributeName)){
+            std::cout<< "No such attribute in "<< tableName << std::endl;
+            return -1;
+        }
+        // Create instance for the RBFM & the Index Manager
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        IndexManager &ixm= IndexManager::instance();
+
+        std::string ixFileName = createIndexFile(tableName,attributeName) ;
+        ixm.createFile(ixFileName);
+
+        IXFileHandle ixFileHandle;
+        ixm.openFile(ixFileName,ixFileHandle);
+
+
+        RM_ScanIterator iter;
+        std::vector <Attribute> attrs;
+        getAttributes(tableName,attrs);
+        Attribute attribute;
+        for(int i = 0; i < attrs.size(); i++){
+            if(attrs[i].name == attributeName){
+                attribute = attrs[i];
+                break;
+            }
+        }
+        
+        FileHandle handle;
+        std::string indexTableName = getIndexTableName(tableName);
+        if(rbfm.openFile(indexTableName, handle)!=0){
+            rbfm.createFile(indexTableName);
+            rbfm.openFile(indexTableName, handle);
+        }
+
+        RID rid;
+        char* indexTuple = new char [INDEX_TUPLE_SIZE];
+        memset(indexTuple, 0, INDEX_TUPLE_SIZE);
+        buildIndexTuple(getTableID(tableName), tableName, attributeName, indexTuple);
+        rbfm.insertRecord(handle, Index_Descriptor, indexTuple, rid);
+
+        std::vector<std::string> attrNames;
+        attrNames.push_back(attribute.name);
+        scan(tableName, "", NO_OP, NULL, attrNames, iter);
+
+        char* data = new char [PAGE_SIZE];
+        memset(data, 0, PAGE_SIZE);
+        char* key = new char [PAGE_SIZE];
+        while(iter.getNextTuple(rid, data) != RM_EOF){
+            memset(key, 0, PAGE_SIZE);
+            int keyLength = attribute.length + sizeof(int);
+            memcpy(key, data + sizeof(char), keyLength);
+            ixm.insertEntry(ixFileHandle, attribute, key, rid);
+        }
+
+        delete [] data;
+        delete [] key;
+        delete [] indexTuple;
+        ixm.closeFile(ixFileHandle);
+        iter.close();
+        return 0;
+
     }
+
     RC RelationManager::destroyIndex(const std::string &tableName, const std::string &attributeName){
-        return -1;
+        if(!containAttribute(tableName, attributeName)){
+            std::cout<< "No such attribute in "<< tableName << std::endl;
+            return -1;
+        }
+        std::string indexName = getIndexName(tableName, attributeName);
+        IndexManager& indexManager = IndexManager::instance();
+        indexManager.destroyFile(indexName);
+        
+        std::string indexTableName = getIndexTableName(tableName);
+        indexManager.destroyFile(indexTableName);
+        return 0;
     }
+
     RC RelationManager::indexScan(const std::string &tableName, const std::string &attributeName, const void *lowKey, const void *highKey, bool lowKeyInclusive, bool highKeyInclusive, RM_IndexScanIterator &rm_IndexScanIterator){
-        return -1;
+        std::vector<Attribute> attrs;
+        getAttributes(tableName, attrs);
+
+        Attribute targetAttr;
+        for(auto attr : attrs) {
+            if(attr.name == attributeName) {
+                targetAttr = attr;
+            }
+        }
+
+        IndexManager &indexManager = IndexManager::instance();
+        std::string indexFileName = getIndexName(tableName, attributeName);
+        indexManager.openFile(indexFileName, rm_IndexScanIterator.ixFileHandle);
+        indexManager.scan(rm_IndexScanIterator.ixFileHandle, targetAttr, lowKey, highKey, lowKeyInclusive, highKeyInclusive, rm_IndexScanIterator.iter);
+        return 0;
     }
+
     RC RM_IndexScanIterator::getNextEntry(RID &rid, void *key) {
         // Index scan iterator not implemented in this project skeleton.
         // Return RM_EOF to indicate no more entries / not supported.
-        return RM_EOF;
+        if(iter.getNextEntry(rid, key) != 0) {
+            return RM_EOF;
+        }
+        return 0;
     }
 
     RC RM_IndexScanIterator::close() {
         // Nothing to clean up for the stub implementation.
-        return 0;
-}
+        return iter.close();
+    }
 
 } // namespace PeterDB

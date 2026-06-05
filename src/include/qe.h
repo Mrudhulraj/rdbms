@@ -3,10 +3,12 @@
 
 #include <vector>
 #include <string>
-#include <limits>
+#include <cstring>
+#include <map>
 
 #include "rm.h"
 #include "ix.h"
+#include "rbfm.h"
 
 namespace PeterDB {
 
@@ -33,6 +35,11 @@ namespace PeterDB {
         Value rhsValue;             // right-hand side value if bRhsIsAttr = FALSE
     } Condition;
 
+    struct ProjectAttr{
+        Attribute attr;
+        unsigned pos;
+    };
+
     class Iterator {
         // All the relational operators and access methods are iterators.
     public:
@@ -42,6 +49,88 @@ namespace PeterDB {
 
         virtual ~Iterator() = default;
     };
+
+    class Key {
+    public:
+        char* data;
+        AttrType type;
+        unsigned len;
+        Key() = default;
+        Key(char* ptr, AttrType type){
+            this->type = type;
+            this->len = sizeof(int);
+            if(type==TypeVarChar){
+                memcpy(&this->len, ptr, sizeof(int));
+                this->len+=sizeof(int);
+            }
+            data = new char [len];
+            memcpy(data, ptr, len);
+        }
+
+        ~Key(){
+            //delete [] data;
+        }
+
+
+        bool operator < (const Key &k) const {
+            switch (type) {
+                case TypeInt:
+                {
+                    int int1 = *(int*)data;
+                    int int2 = *(int*)k.data;
+                    return int1<int2;
+                }
+                case TypeReal:
+                {
+                    float ft1 = *(float*)data;
+                    float ft2 = *(float*)k.data;
+                    return ft1<ft2;
+                }
+                case TypeVarChar:
+                {
+                    std::string s1(data+4);
+                    std::string s2(k.data+4);
+                    return s1<s2;
+                }
+            }
+        }
+
+        bool operator == (const Key &k) const {
+            switch (type) {
+                case TypeInt:
+                {
+                    int int1 = *(int*)data;
+                    int int2 = *(int*)k.data;
+                    return int1==int2;
+                }
+                case TypeReal:
+                {
+                    float ft1 = *(float*)data;
+                    float ft2 = *(float*)k.data;
+                    return ft1==ft2;
+                }
+                case TypeVarChar:
+                {
+                    std::string s1(data+4);
+                    std::string s2(k.data+4);
+                    return s1==s2;
+                }
+            }
+        }
+
+        void operator = (const Key &k){
+            this->len = k.len;
+            int tmp = sizeof(int);
+            if(k.type==TypeVarChar){
+                tmp+=k.len;
+            }
+            this->data = new char [tmp];
+            memcpy(this->data, k.data, tmp);
+            this->type = k.type;
+        }
+    };
+
+
 
     class TableScan : public Iterator {
         // A wrapper inheriting Iterator over RM_ScanIterator
@@ -170,6 +259,12 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+        Iterator* iter;
+        Condition condition;
+
+        bool isMatch(char *data);
+
+        bool isCompareSatisfy(char *key);
     };
 
     class Project : public Iterator {
@@ -183,6 +278,10 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+        
+        Iterator* iter;
+        std::vector<std::string> attrNames;
+        std::vector<Attribute> attrs;
     };
 
     class BNLJoin : public Iterator {
@@ -201,6 +300,19 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+
+        Iterator* leftIter;
+        TableScan* rightIter;
+        Condition condition;
+        unsigned pageNum;
+        unsigned mapSize;
+        char* leftData;
+        char* rightData;
+        std::vector<Attribute> leftAttrs;
+        std::vector<Attribute> rightAttrs;
+
+        std::map<Key, std::vector<Record>> map;
+        std::vector<std::pair<Record, Record>> tupleBuffer;
     };
 
     class INLJoin : public Iterator {
@@ -217,6 +329,15 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+        
+        Iterator* leftIter;
+        IndexScan* rightIter;
+        Condition condition;
+        char* leftData;
+        char* rightData;
+        std::vector<Attribute> leftAttrs;
+        std::vector<Attribute> rightAttrs;
+        bool firstScan;
     };
 
     // 10 extra-credit points
@@ -263,6 +384,24 @@ namespace PeterDB {
         // E.g. Relation=rel, attribute=attr, aggregateOp=MAX
         // output attrName = "MAX(rel.attr)"
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+
+        Iterator* iter;
+        Attribute aggAttr;
+        Attribute groupAttr;
+        std::vector<Attribute> attributes;
+        std::map<Key, std::pair<int, float>> groupMap;
+        int count = 0;
+        float num = 0;
+        AggregateOp op;
+        bool done;
+
+        RC getNext(void *data);
+
+        RC getNextWithGroup(void *data);
+
+        void initGroupBy();
+
+        std::string getAggName();
     };
 } // namespace PeterDB
 
