@@ -141,6 +141,17 @@ namespace PeterDB {
     }
 
     IX_ScanIterator::IX_ScanIterator() {
+        page = nullptr;
+        low  = nullptr;
+        high = nullptr;
+        pageNum = -1;
+        slotNum = 0;
+        ridNum  = 0;
+        curCount   = 0;
+        curRIDNum  = 0;
+        fileHandle = nullptr;
+        lowInclusive  = true;
+        highInclusive = true;
     }
 
     IX_ScanIterator::~IX_ScanIterator() {
@@ -161,9 +172,9 @@ namespace PeterDB {
     }
 
     RC IX_ScanIterator::close() {
-        delete [] page;
-        if(low != nullptr)delete [] low;
-        if(high != nullptr)delete [] high;
+        delete [] page;  page = nullptr;
+        delete [] low;   low  = nullptr;
+        delete [] high;  high = nullptr;
         return 0;
     }
 

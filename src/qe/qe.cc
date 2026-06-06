@@ -1,6 +1,7 @@
-#include "src/include/qe.h"
 #include <cmath>
 #include <iostream>
+#include "src/include/qe.h"
+#include <cstring>
 #include <climits>
 #include <algorithm>
 
@@ -12,6 +13,17 @@ namespace PeterDB {
 
     Filter::~Filter() {
 
+    }
+
+    RC Filter::getNextTuple(void *data) {
+        while(iter->getNextTuple(data)!=-1){
+            if(isMatch((char*)data))return 0;
+        }
+        return QE_EOF;
+    }
+
+    RC Filter::getAttributes(std::vector<Attribute> &attrs) const {
+        return iter->getAttributes(attrs);
     }
 
     bool Filter::isMatch(char *data) {
@@ -124,17 +136,6 @@ namespace PeterDB {
         }
     }
 
-    RC Filter::getNextTuple(void *data) {
-        while(iter->getNextTuple(data)!=-1){
-            if(isMatch((char *)data)) return 0;
-        }
-        return QE_EOF;
-    }
-
-    RC Filter::getAttributes(std::vector<Attribute> &attrs) const {
-        return iter->getAttributes(attrs);
-    }
-
     Project::Project(Iterator *input, const std::vector<std::string> &attrNames) {
         iter = input;
         this->attrNames = attrNames;
@@ -161,7 +162,7 @@ namespace PeterDB {
         int namePivot = std::ceil( static_cast<double>(attrNames.size()) /CHAR_BIT);
         char* nameNullBytes = new char [namePivot];
         memset(nameNullBytes, 0, namePivot);
-        memcpy(nameNullBytes, tuple, namePivot);
+        // memcpy(nameNullBytes, tuple, namePivot);
         // Find not-null attribute and its position in a record
         for (int i = 0; i < attrs.size(); ++i) {
             auto it = std::find(attrNames.begin(), attrNames.end(), attrs[i].name);
@@ -185,14 +186,16 @@ namespace PeterDB {
         }
 
         // Build the returned data using the information previously found.
-        for(int i=0;i<attrNames.size();i++){
+        for(int i = 0; i < attrNames.size(); i++){
+            if(Tool::isNull(i, nameNullBytes)) continue;
+
             auto item = proAttrs[i];
             int len = sizeof(int);
-            if(item.attr.type==TypeVarChar){
-                memcpy(&len, tuple+item.pos, sizeof(int));
-                len+=sizeof(int);
+            if(item.attr.type == TypeVarChar){
+                memcpy(&len, tuple + item.pos, sizeof(int));
+                len += sizeof(int);
             }
-            memcpy((char*)data+namePivot, tuple+item.pos, len);
+            memcpy((char*)data + namePivot, tuple + item.pos, len);
             namePivot += len;
         }
         // Copy the null indicator to the data
@@ -238,6 +241,8 @@ namespace PeterDB {
         delete [] this->rightData;
     }
 
+    // Use tupleBuffer to store the pairs of records
+    // a map as the block buffer to find the matching pairs
     RC BNLJoin::getNextTuple(void *data) {
         RecordBasedFileManager& rbfm = RecordBasedFileManager::instance();
         while(true) {
@@ -351,18 +356,17 @@ namespace PeterDB {
     RC INLJoin::getNextTuple(void *data) {
         memset(rightData, 0, PAGE_SIZE);
         if(!this->firstScan && rightIter->getNextTuple(rightData) != QE_EOF) {
-            RID rid;
-            Record left(leftAttrs, leftData, rid);
-            Record right(rightAttrs, rightData, rid);
-            Tool::mergeTwoTuple(leftAttrs, leftData, left.getSize(), rightAttrs, rightData, right.getSize(), data);
+            // Compute API-format sizes, not internal Record sizes
+            int leftSize  = RecordBasedFileManager::getRecordSize(leftAttrs,  leftData);
+            int rightSize = RecordBasedFileManager::getRecordSize(rightAttrs, rightData);
+            Tool::mergeTwoTuple(leftAttrs,  leftData,  leftSize,
+                                rightAttrs, rightData, rightSize, data);
             return 0;
         }
 
         memset(this->leftData, 0, PAGE_SIZE);
-        do{
-            if(leftIter->getNextTuple(leftData) == QE_EOF) {
-                return QE_EOF;
-            }
+        do {
+            if(leftIter->getNextTuple(leftData) == QE_EOF) return QE_EOF;
 
             RID rid;
             char* leftAttrData = new char [PAGE_SIZE];
@@ -370,16 +374,20 @@ namespace PeterDB {
             Record left(leftAttrs, leftData, rid);
             left.getAttribute(condition.lhsAttr, leftAttrs, leftAttrData);
 
+            if ((unsigned char)leftAttrData[0] & 0x80) {
+                delete[] leftAttrData;
+                continue;
+            }
+
             rightIter->setIterator(leftAttrData + 1, leftAttrData + 1, true, true);
             delete[] leftAttrData;
-        }while(rightIter->getNextTuple(rightData) == QE_EOF);
+        } while(rightIter->getNextTuple(rightData) == QE_EOF);
 
-        RID rid;
-        Record left(leftAttrs, leftData, rid);
-        Record right(rightAttrs, rightData, rid);
-        Tool::mergeTwoTuple(leftAttrs, leftData, left.getSize(), rightAttrs, rightData, right.getSize(), data);
+        int leftSize  = RecordBasedFileManager::getRecordSize(leftAttrs,  leftData);
+        int rightSize = RecordBasedFileManager::getRecordSize(rightAttrs, rightData);
+        Tool::mergeTwoTuple(leftAttrs,  leftData,  leftSize,
+                            rightAttrs, rightData, rightSize, data);
         this->firstScan = false;
-
         return 0;
     }
 
@@ -429,14 +437,11 @@ namespace PeterDB {
         this->count = 0;
         this->num = (op==MIN? std::numeric_limits<float>::max() : 0);
         this->groupAttr = groupAttr;
-        this->groupIterInit = false;  // ← add this
         this->getAttributes(attributes);
         this->initGroupBy();
     }
 
-    Aggregate::~Aggregate() {
-
-    }   
+    Aggregate::~Aggregate() {}
 
     RC Aggregate::getNextTuple(void *data) {
         if(this->groupAttr.length==-1){
@@ -447,21 +452,16 @@ namespace PeterDB {
     }
 
     RC Aggregate::getNextWithGroup(void* data) {
-        
-        if (!groupIterInit) {
-            groupIter = groupMap.begin();
-            groupIterInit = true;
-        }
-
+        static auto iter = groupMap.begin();
         char* val = new char [PAGE_SIZE];
-        while(groupIter!=groupMap.end()){
+        while(iter!=groupMap.end()){
             memset(val, 0, PAGE_SIZE);
             int len = sizeof(int);
             if(groupAttr.type==TypeVarChar){
-                memcpy(&len, groupIter->first.data, sizeof(int));
+                memcpy(&len, iter->first.data, sizeof(int));
                 len+=sizeof(int);
             }
-            memcpy(val+1, groupIter->first.data, len);
+            memcpy(val+1, iter->first.data, len);
 
             switch (op) {
                 case SUM:
@@ -472,10 +472,10 @@ namespace PeterDB {
                     char* aggVal = new char [sizeof(int)+1];
                     memset(aggVal, 0, sizeof(int)+1);
                     if(aggAttr.type==TypeInt){
-                        int intNum = groupIter->second.second;
+                        int intNum = iter->second.second;
                         memcpy(aggVal+1, &intNum, sizeof(int));
                     }
-                    else memcpy(aggVal+1, &groupIter->second.second, sizeof(int));
+                    else memcpy(aggVal+1, &iter->second.second, sizeof(int));
                     Tool::mergeTwoTuple({groupAttr}, val, len+1, {aggAttr}, aggVal, sizeof(int)+1, data);
                     delete [] val;
                     delete [] aggVal;
@@ -486,7 +486,7 @@ namespace PeterDB {
                 {
                     char* aggVal = new char [sizeof(int)+1];
                     memset(aggVal, 0, sizeof(int)+1);
-                    memcpy(aggVal+1, &groupIter->second.first, sizeof(int));
+                    memcpy(aggVal+1, &iter->second.first, sizeof(int));
                     Tool::mergeTwoTuple({groupAttr}, val, len+1, {aggAttr}, aggVal, sizeof(int)+1, data);
                     delete [] val;
                     delete [] aggVal;
@@ -495,24 +495,24 @@ namespace PeterDB {
                 }
                 case AVG:
                 {
-                    if(groupIter->second.first==0){
+                    if(iter->second.first==0){
                         char* aggVal = new char [sizeof(int)+1];
                         memset(aggVal, 0, sizeof(int)+1);
-                        memcpy(aggVal+1, &groupIter->second.second, sizeof(int));
+                        memcpy(aggVal+1, &iter->second.second, sizeof(int));
                         Tool::mergeTwoTuple({groupAttr}, val, len+1, {aggAttr}, aggVal, sizeof(int)+1, data);
                         delete [] aggVal;
                         delete [] val;
                         iter++;
                         return 0;
                     }
-                    float avg = groupIter->second.second / groupIter->second.first;
+                    float avg = iter->second.second / iter->second.first;
                     char* temp = new char [sizeof(float) + 1];
                     memset(temp, 0, sizeof(float) + 1);
                     memcpy(temp+1, &avg, sizeof(float));
                     Tool:: mergeTwoTuple({groupAttr}, val, len+1, {aggAttr}, (char*)temp, sizeof(float)+1, data);
                     delete[] temp;
                     delete[] val;
-                    groupIter++;
+                    iter++;
                     return 0;
                 }
             }
@@ -716,5 +716,4 @@ namespace PeterDB {
         }
         return name+"("+aggAttr.name+")";
     }
-
 } // namespace PeterDB

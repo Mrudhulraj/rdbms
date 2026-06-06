@@ -3,12 +3,11 @@
 
 #include <vector>
 #include <string>
+#include <limits>
 #include <cstring>
-#include <map>
-
 #include "rm.h"
 #include "ix.h"
-#include "rbfm.h"
+#include <map>
 
 namespace PeterDB {
 
@@ -130,8 +129,6 @@ namespace PeterDB {
         }
     };
 
-
-
     class TableScan : public Iterator {
         // A wrapper inheriting Iterator over RM_ScanIterator
     private:
@@ -192,7 +189,7 @@ namespace PeterDB {
         // A wrapper inheriting Iterator over IX_IndexScan
     private:
         RelationManager &rm;
-        RM_IndexScanIterator iter;
+        RM_IndexScanIterator* iter;
         std::string tableName;
         std::string attrName;
         std::vector<Attribute> attrs;
@@ -209,7 +206,8 @@ namespace PeterDB {
             rm.getAttributes(tableName, attrs);
 
             // Call rm indexScan to get iterator
-            rm.indexScan(tableName, attrName, NULL, NULL, true, true, iter);
+            iter = new RM_IndexScanIterator();
+            rm.indexScan(tableName, attrName, NULL, NULL, true, true, *this->iter);
 
             // Set alias
             if (alias) this->tableName = alias;
@@ -217,12 +215,14 @@ namespace PeterDB {
 
         // Start a new iterator given the new key range
         void setIterator(void *lowKey, void *highKey, bool lowKeyInclusive, bool highKeyInclusive) {
-            iter.close();
-            rm.indexScan(tableName, attrName, lowKey, highKey, lowKeyInclusive, highKeyInclusive, iter);
+            iter->close();
+            delete iter;
+            iter = new RM_IndexScanIterator();
+            rm.indexScan(tableName, attrName, lowKey, highKey, lowKeyInclusive, highKeyInclusive, *this->iter);
         };
 
         RC getNextTuple(void *data) override {
-            RC rc = iter.getNextEntry(rid, key);
+            RC rc = iter->getNextEntry(rid, key);
             if (rc == 0) {
                 rc = rm.readTuple(tableName, rid, data);
             }
@@ -233,16 +233,15 @@ namespace PeterDB {
             attributes.clear();
             attributes = this->attrs;
 
-
             // For attribute in std::vector<Attribute>, name it as rel.attr
             for (Attribute &attribute : attributes) {
                 attribute.name = tableName + "." + attribute.name;
             }
-	    return 0;
+            return 0;
         };
 
         ~IndexScan() override {
-            iter.close();
+            iter->close();
         };
     };
 
@@ -259,6 +258,7 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+
         Iterator* iter;
         Condition condition;
 
@@ -278,7 +278,7 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
-        
+
         Iterator* iter;
         std::vector<std::string> attrNames;
         std::vector<Attribute> attrs;
@@ -329,7 +329,7 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
-        
+
         Iterator* leftIter;
         IndexScan* rightIter;
         Condition condition;
@@ -386,8 +386,6 @@ namespace PeterDB {
         RC getAttributes(std::vector<Attribute> &attrs) const override;
 
         Iterator* iter;
-        std::map<Key, std::pair<int, float>>::iterator groupIter;
-        bool groupIterInit = false;
         Attribute aggAttr;
         Attribute groupAttr;
         std::vector<Attribute> attributes;
@@ -405,6 +403,8 @@ namespace PeterDB {
 
         std::string getAggName();
     };
+
+
 } // namespace PeterDB
 
 #endif // _qe_h_
