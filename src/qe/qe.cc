@@ -30,47 +30,52 @@ namespace PeterDB {
         std::vector<Attribute> attrs;
         iter->getAttributes(attrs);
 
-        int pivot = std::ceil( static_cast<double>(attrs.size()) /CHAR_BIT);
-        char* nullBytes = new char [pivot];
+        int pivot = std::ceil(static_cast<double>(attrs.size()) / CHAR_BIT);
+        char* nullBytes = new char[pivot];
         memset(nullBytes, 0, pivot);
         memcpy(nullBytes, data, pivot);
-        // Found such condition attribute in data or not
 
-        if(condition.bRhsIsAttr == false){
-            for(int i = 0 ; i < attrs.size(); i++){
-                if(Tool::isNull(i, nullBytes))
-                    continue;
+        if(condition.bRhsIsAttr == false) {
+            for(int i = 0; i < (int)attrs.size(); i++) {
+                bool fieldIsNull = Tool::isNull(i, nullBytes);
+
                 if(attrs[i].name == condition.lhsAttr) {
-                    break;
+                    // The condition attribute is null — no comparison possible
+                    if(fieldIsNull) {
+                        delete[] nullBytes;
+                        return false;
+                    }
+                    break;  // found it, pivot is at the right position
                 }
-                if(attrs[i].type == TypeVarChar){
-                    int strLength;
-                    memcpy(&strLength, data + pivot, sizeof(int));
-                    pivot += (sizeof(int) + strLength);
-                }
-                else{
-                    pivot += sizeof(int);
+
+                // Not the target attribute — advance pivot only if not null
+                if(!fieldIsNull) {
+                    if(attrs[i].type == TypeVarChar) {
+                        int strLength;
+                        memcpy(&strLength, data + pivot, sizeof(int));
+                        pivot += sizeof(int) + strLength;
+                    } else {
+                        pivot += sizeof(int);
+                    }
                 }
             }
-            // save the key
-            char* key = new char [PAGE_SIZE];
+
+            char* key = new char[PAGE_SIZE];
             memset(key, 0, PAGE_SIZE);
-            if(condition.rhsValue.type == TypeVarChar){
+            if(condition.rhsValue.type == TypeVarChar) {
                 int strLength;
                 memcpy(&strLength, data + pivot, sizeof(int));
                 memcpy(key, data + pivot, strLength + sizeof(int));
-            }
-            else{
+            } else {
                 memcpy(key, data + pivot, sizeof(int));
             }
             bool satisfy = isCompareSatisfy(key);
-            int k;
-            memcpy(&k, key, sizeof(int));
-            delete [] key;
-            delete [] nullBytes;
+            delete[] key;
+            delete[] nullBytes;
             return satisfy;
         }
 
+        delete[] nullBytes;
         return false;
     }
 
