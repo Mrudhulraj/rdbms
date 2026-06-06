@@ -222,11 +222,13 @@ namespace PeterDB {
         };
 
         RC getNextTuple(void *data) override {
-            RC rc = iter->getNextEntry(rid, key);
-            if (rc == 0) {
-                rc = rm.readTuple(tableName, rid, data);
+            // CRITICAL FIX: Skip invalid/deleted RIDs instead of aborting the scan
+            while (iter->getNextEntry(rid, key) == 0) {
+                if (rm.readTuple(tableName, rid, data) == 0) {
+                    return 0;
+                }
             }
-            return rc;
+            return QE_EOF;
         };
 
         RC getAttributes(std::vector<Attribute> &attributes) const override {

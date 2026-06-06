@@ -1,6 +1,7 @@
 #include "src/include/rm.h"
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 
 namespace PeterDB{
     RelationManager &RelationManager::instance(){
@@ -25,6 +26,79 @@ namespace PeterDB{
     }
     RelationManager &RelationManager::operator=(const RelationManager &){
         return *this;
+    }
+
+    static RC handleIndexEntries(RelationManager *rm, const std::string &tableName, const void *data, const RID &rid, bool isInsert) {
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        std::string indexTableName = tableName + "Indices";
+        FileHandle ixTblFh;
+        // If the indices tracking file doesn't exist, there are no indexes to update
+        if (rbfm.openFile(indexTableName, ixTblFh) != 0) return 0; 
+
+        std::vector<Attribute> attrs;
+        rm->getAttributes(tableName, attrs);
+
+        RBFM_ScanIterator ixIter;
+        std::vector<std::string> ixProj = {"attr-name"};
+        if (rbfm.scan(ixTblFh, Index_Descriptor, "", NO_OP, nullptr, ixProj, ixIter) == 0) {
+            RID ixRid; 
+            char ixData[PAGE_SIZE];
+            IndexManager &ixm = IndexManager::instance();
+            
+            while (ixIter.getNextRecord(ixRid, ixData) != RBFM_EOF) {
+                int offset = 1; // Skip null indicator
+                int nameLen; 
+                memcpy(&nameLen, ixData + offset, 4); offset += 4;
+                std::string attrName(ixData + offset, nameLen);
+                
+                // Find matching attribute in the schema
+                int attrIdx = -1;
+                for (int i = 0; i < (int)attrs.size(); ++i) {
+                    if (attrs[i].name == attrName) { attrIdx = i; break; }
+                }
+                if (attrIdx == -1) continue;
+                
+                // If the attribute is NULL in this tuple, skip index insertion/deletion
+                const unsigned char *nulls = (const unsigned char *)data;
+                if (nulls[attrIdx / 8] & (1 << (7 - (attrIdx % 8)))) continue; 
+                
+                // Calculate offset in the API-formatted data to extract the key
+                int dataOffset = ceil(attrs.size() / 8.0);
+                for (int i = 0; i < attrIdx; ++i) {
+                    if (!(nulls[i / 8] & (1 << (7 - (i % 8))))) {
+                        if (attrs[i].type == TypeVarChar) {
+                            int len; memcpy(&len, (char*)data + dataOffset, 4);
+                            dataOffset += 4 + len;
+                        } else {
+                            dataOffset += 4;
+                        }
+                    }
+                }
+                
+                char key[PAGE_SIZE];
+                if (attrs[attrIdx].type == TypeVarChar) {
+                    int keyLen; memcpy(&keyLen, (char*)data + dataOffset, 4);
+                    memcpy(key, (char*)data + dataOffset, 4 + keyLen);
+                } else {
+                    memcpy(key, (char*)data + dataOffset, 4);
+                }
+                
+                // Sync with the B+ tree
+                std::string idxFile = tableName + "_" + attrName + ".idx";
+                IXFileHandle ixHandle;
+                if (ixm.openFile(idxFile, ixHandle) == 0) {
+                    if (isInsert) {
+                        ixm.insertEntry(ixHandle, attrs[attrIdx], key, rid);
+                    } else {
+                        ixm.deleteEntry(ixHandle, attrs[attrIdx], key, rid);
+                    }
+                    ixm.closeFile(ixHandle);
+                }
+            }
+            ixIter.close();
+        }
+        rbfm.closeFile(ixTblFh);
+        return 0;
     }
 
     RC RelationManager::insertTablesRecord(FileHandle &fh, int table_id, const std::string &table_name, const std::string &file_name){
@@ -376,12 +450,21 @@ namespace PeterDB{
 
         RC rc = rbfm.insertRecord(fh, fullAttrs, histData, rid);
         rbfm.closeFile(fh);
+        if (rc == 0) {
+            handleIndexEntries(this, tableName, data, rid, true);
+        }
         return rc;
     }
 
     RC RelationManager::deleteTuple(const std::string &tableName, const RID &rid){
         if(tableName == "Tables" || tableName == "Columns") 
             return -1;
+
+        char oldData[PAGE_SIZE];
+        if (readTuple(tableName, rid, oldData) == 0) {
+            handleIndexEntries(this, tableName, oldData, rid, false);
+        }
+
         FileHandle fh;
         if(rbfm.openFile(tableName, fh) != 0){
             return -1;
@@ -403,6 +486,13 @@ namespace PeterDB{
 
     RC RelationManager::updateTuple(const std::string &tableName, const void *data, const RID &rid){
         if(tableName == "Tables" || tableName == "Columns") return -1;
+
+        // CRITICAL FIX: Read the old data first to remove the old keys from the index
+        char oldData[PAGE_SIZE];
+        if (readTuple(tableName, rid, oldData) == 0) {
+            handleIndexEntries(this, tableName, oldData, rid, false);
+        }
+
         FileHandle fh;
         if(rbfm.openFile(tableName, fh) != 0) return -1;
         std::vector<AttrSort> hist;
@@ -420,6 +510,11 @@ namespace PeterDB{
 
         RC rc = rbfm.updateRecord(fh, fullAttrs, histData, rid);
         rbfm.closeFile(fh);
+
+        // CRITICAL FIX: Add the newly updated data into the index
+        if (rc == 0) {
+            handleIndexEntries(this, tableName, data, rid, true);
+        }
         return rc;
     }
 
@@ -651,6 +746,9 @@ namespace PeterDB{
         IndexManager &ixm= IndexManager::instance();
 
         std::string ixFileName = createIndexFile(tableName,attributeName) ;
+        
+        // CRITICAL FIX: Destroy leftover index files from previous tests
+        ixm.destroyFile(ixFileName); 
         ixm.createFile(ixFileName);
 
         IXFileHandle ixFileHandle;

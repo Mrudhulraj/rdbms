@@ -538,13 +538,14 @@ namespace PeterDB {
         memset(tuple, 0, PAGE_SIZE);
 
         while(iter->getNextTuple(tuple) != QE_EOF){
-            this->count++;
             RID rid;
             Record record(attrs, tuple, rid);
             memset(key, 0, PAGE_SIZE);
             record.getAttribute(this->aggAttr.name, attrs, key);
             char nullIndicator = key[0];
             if(nullIndicator==-128)continue;
+            this->count ++;
+
             memcpy(&intNum, key+1, sizeof(int));
             memcpy(&floatNum, key+1, sizeof(float));
 
