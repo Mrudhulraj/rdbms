@@ -386,6 +386,8 @@ namespace PeterDB {
         RC getAttributes(std::vector<Attribute> &attrs) const override;
 
         Iterator* iter;
+        std::map<Key, std::pair<int, float>>::iterator groupIter;
+        bool groupIterInit = false;
         Attribute aggAttr;
         Attribute groupAttr;
         std::vector<Attribute> attributes;

@@ -429,6 +429,7 @@ namespace PeterDB {
         this->count = 0;
         this->num = (op==MIN? std::numeric_limits<float>::max() : 0);
         this->groupAttr = groupAttr;
+        this->groupIterInit = false;  // ← add this
         this->getAttributes(attributes);
         this->initGroupBy();
     }
@@ -446,16 +447,21 @@ namespace PeterDB {
     }
 
     RC Aggregate::getNextWithGroup(void* data) {
-        static auto iter = groupMap.begin();
+        
+        if (!groupIterInit) {
+            groupIter = groupMap.begin();
+            groupIterInit = true;
+        }
+
         char* val = new char [PAGE_SIZE];
-        while(iter!=groupMap.end()){
+        while(groupIter!=groupMap.end()){
             memset(val, 0, PAGE_SIZE);
             int len = sizeof(int);
             if(groupAttr.type==TypeVarChar){
-                memcpy(&len, iter->first.data, sizeof(int));
+                memcpy(&len, groupIter->first.data, sizeof(int));
                 len+=sizeof(int);
             }
-            memcpy(val+1, iter->first.data, len);
+            memcpy(val+1, groupIter->first.data, len);
 
             switch (op) {
                 case SUM:
@@ -466,10 +472,10 @@ namespace PeterDB {
                     char* aggVal = new char [sizeof(int)+1];
                     memset(aggVal, 0, sizeof(int)+1);
                     if(aggAttr.type==TypeInt){
-                        int intNum = iter->second.second;
+                        int intNum = groupIter->second.second;
                         memcpy(aggVal+1, &intNum, sizeof(int));
                     }
-                    else memcpy(aggVal+1, &iter->second.second, sizeof(int));
+                    else memcpy(aggVal+1, &groupIter->second.second, sizeof(int));
                     Tool::mergeTwoTuple({groupAttr}, val, len+1, {aggAttr}, aggVal, sizeof(int)+1, data);
                     delete [] val;
                     delete [] aggVal;
@@ -480,7 +486,7 @@ namespace PeterDB {
                 {
                     char* aggVal = new char [sizeof(int)+1];
                     memset(aggVal, 0, sizeof(int)+1);
-                    memcpy(aggVal+1, &iter->second.first, sizeof(int));
+                    memcpy(aggVal+1, &groupIter->second.first, sizeof(int));
                     Tool::mergeTwoTuple({groupAttr}, val, len+1, {aggAttr}, aggVal, sizeof(int)+1, data);
                     delete [] val;
                     delete [] aggVal;
@@ -489,24 +495,24 @@ namespace PeterDB {
                 }
                 case AVG:
                 {
-                    if(iter->second.first==0){
+                    if(groupIter->second.first==0){
                         char* aggVal = new char [sizeof(int)+1];
                         memset(aggVal, 0, sizeof(int)+1);
-                        memcpy(aggVal+1, &iter->second.second, sizeof(int));
+                        memcpy(aggVal+1, &groupIter->second.second, sizeof(int));
                         Tool::mergeTwoTuple({groupAttr}, val, len+1, {aggAttr}, aggVal, sizeof(int)+1, data);
                         delete [] aggVal;
                         delete [] val;
                         iter++;
                         return 0;
                     }
-                    float avg = iter->second.second / iter->second.first;
+                    float avg = groupIter->second.second / groupIter->second.first;
                     char* temp = new char [sizeof(float) + 1];
                     memset(temp, 0, sizeof(float) + 1);
                     memcpy(temp+1, &avg, sizeof(float));
                     Tool:: mergeTwoTuple({groupAttr}, val, len+1, {aggAttr}, (char*)temp, sizeof(float)+1, data);
                     delete[] temp;
                     delete[] val;
-                    iter++;
+                    groupIter++;
                     return 0;
                 }
             }
