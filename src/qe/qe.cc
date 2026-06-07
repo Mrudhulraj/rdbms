@@ -414,6 +414,12 @@ namespace PeterDB {
         this->condition = condition;
         this->numPartitions = numPartitions;
 
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        for (unsigned i = 0; i < numPartitions; ++i) {
+            rbfm.createFile("ghjoin_left_part_" + std::to_string(i));
+            rbfm.createFile("ghjoin_right_part_" + std::to_string(i));
+        }
+
         this->built = false;
         this->leftExhausted = false;
 
@@ -460,6 +466,11 @@ namespace PeterDB {
     GHJoin::~GHJoin() {
         delete[] leftData;
         delete[] rightData;
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        for (unsigned i = 0; i < numPartitions; ++i) {
+            rbfm.destroyFile("ghjoin_left_part_" + std::to_string(i));
+            rbfm.destroyFile("ghjoin_right_part_" + std::to_string(i));
+        }
     }
 
     RC GHJoin::getNextTuple(void *data) {
