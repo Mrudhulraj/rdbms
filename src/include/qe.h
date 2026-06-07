@@ -344,20 +344,33 @@ namespace PeterDB {
 
     // 10 extra-credit points
     class GHJoin : public Iterator {
-        // Grace hash join operator
     public:
-        GHJoin(Iterator *leftIn,               // Iterator of input R
-               Iterator *rightIn,               // Iterator of input S
-               const Condition &condition,      // Join condition (CompOp is always EQ)
-               const unsigned numPartitions     // # of partitions for each relation (decided by the optimizer)
-        );
+        GHJoin(Iterator *leftIn,
+            Iterator *rightIn,
+            const Condition &condition,
+            const unsigned int numPartitions);
 
         ~GHJoin() override;
 
         RC getNextTuple(void *data) override;
-
-        // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+
+    private:
+        Iterator *leftIter;
+        Iterator *rightIter;
+        Condition condition;
+        unsigned numPartitions;
+
+        std::vector<Attribute> leftAttrs;
+        std::vector<Attribute> rightAttrs;
+
+        std::map<Key, std::vector<Record>> hashTable;
+        std::vector<std::pair<Record, Record>> matchBuffer;
+
+        bool built;
+        bool leftExhausted;
+        char *leftData;
+        char *rightData;
     };
 
     class Aggregate : public Iterator {

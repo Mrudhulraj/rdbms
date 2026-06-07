@@ -409,19 +409,130 @@ namespace PeterDB {
     }
 
     GHJoin::GHJoin(Iterator *leftIn, Iterator *rightIn, const Condition &condition, const unsigned int numPartitions) {
+        this->leftIter = leftIn;
+        this->rightIter = rightIn;
+        this->condition = condition;
+        this->numPartitions = numPartitions;
 
+        this->built = false;
+        this->leftExhausted = false;
+
+        this->leftIter->getAttributes(this->leftAttrs);
+        this->rightIter->getAttributes(this->rightAttrs);
+
+        this->leftData = new char[PAGE_SIZE];
+        this->rightData = new char[PAGE_SIZE];
+        memset(this->leftData, 0, PAGE_SIZE);
+        memset(this->rightData, 0, PAGE_SIZE);
+
+        // Build phase: load all left tuples into hash table
+        char *keyData = new char[PAGE_SIZE];
+        while (leftIter->getNextTuple(leftData) != QE_EOF) {
+            memset(keyData, 0, PAGE_SIZE);
+            RID rid;
+            Record rec(leftAttrs, leftData, rid);
+
+            rec.getAttribute(condition.lhsAttr, leftAttrs, keyData);
+            unsigned char nullByte = *((unsigned char*)keyData);
+            if (nullByte & 0x80) {
+                continue;
+            }
+
+            Attribute joinAttr;
+            bool found = false;
+            for (auto &a : leftAttrs) {
+                if (a.name == condition.lhsAttr) {
+                    joinAttr = a;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) continue;
+
+            Key k((char*)keyData + 1, joinAttr.type);
+            hashTable[k].push_back(rec);
+        }
+
+        delete[] keyData;
+        this->rightIter->getAttributes(this->rightAttrs);
     }
-
+    
     GHJoin::~GHJoin() {
-
+        delete[] leftData;
+        delete[] rightData;
     }
 
     RC GHJoin::getNextTuple(void *data) {
-        return -1;
+        while (true) {
+            if (!matchBuffer.empty()) {
+                auto pr = matchBuffer.back();
+                matchBuffer.pop_back();
+
+                char *lbuf = new char[PAGE_SIZE];
+                char *rbuf = new char[PAGE_SIZE];
+                memset(lbuf, 0, PAGE_SIZE);
+                memset(rbuf, 0, PAGE_SIZE);
+
+                pr.first.getData(leftAttrs, lbuf);
+                pr.second.getData(rightAttrs, rbuf);
+
+                Tool::mergeTwoTuple(leftAttrs, lbuf, pr.first.getSize(),
+                                    rightAttrs, rbuf, pr.second.getSize(),
+                                    data);
+
+                delete[] lbuf;
+                delete[] rbuf;
+                return 0;
+            }
+
+            if (rightIter->getNextTuple(rightData) == QE_EOF) {
+                return QE_EOF;
+            }
+
+            RID rid;
+            Record rightRec(rightAttrs, rightData, rid);
+
+            char *keyData = new char[PAGE_SIZE];
+            memset(keyData, 0, PAGE_SIZE);
+            rightRec.getAttribute(condition.rhsAttr, rightAttrs, keyData);
+
+            unsigned char nullByte = *((unsigned char*)keyData);
+            if (nullByte & 0x80) {
+                delete[] keyData;
+                continue;
+            }
+
+            Attribute rightJoinAttr;
+            bool found = false;
+            for (auto &a : rightAttrs) {
+                if (a.name == condition.rhsAttr) {
+                    rightJoinAttr = a;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                delete[] keyData;
+                return QE_EOF;
+            }
+
+            Key probeKey((char*)keyData + 1, rightJoinAttr.type);
+            auto it = hashTable.find(probeKey);
+            if (it != hashTable.end()) {
+                for (auto &leftRec : it->second) {
+                    matchBuffer.push_back(std::make_pair(leftRec, rightRec));
+                }
+            }
+
+            delete[] keyData;
+        }
     }
 
     RC GHJoin::getAttributes(std::vector<Attribute> &attrs) const {
-        return -1;
+        attrs.clear();
+        for (auto &a : leftAttrs) attrs.push_back(a);
+        for (auto &a : rightAttrs) attrs.push_back(a);
+        return 0;
     }
 
     Aggregate::Aggregate(Iterator *input, const Attribute &aggAttr, AggregateOp op) {
