@@ -415,9 +415,10 @@ namespace PeterDB {
         this->numPartitions = numPartitions;
 
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        std::string prefix = "ghj_" + std::to_string(reinterpret_cast<unsigned long long>(this)) + "_";
         for (unsigned i = 0; i < numPartitions; ++i) {
-            rbfm.createFile("ghjoin_left_part_" + std::to_string(i));
-            rbfm.createFile("ghjoin_right_part_" + std::to_string(i));
+            rbfm.createFile(prefix + "L_" + std::to_string(i));
+            rbfm.createFile(prefix + "R_" + std::to_string(i));
         }
 
         this->built = false;
@@ -467,9 +468,10 @@ namespace PeterDB {
         delete[] leftData;
         delete[] rightData;
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        std::string prefix = "ghj_" + std::to_string(reinterpret_cast<unsigned long long>(this)) + "_";
         for (unsigned i = 0; i < numPartitions; ++i) {
-            rbfm.destroyFile("ghjoin_left_part_" + std::to_string(i));
-            rbfm.destroyFile("ghjoin_right_part_" + std::to_string(i));
+            rbfm.destroyFile(prefix + "L_" + std::to_string(i));
+            rbfm.destroyFile(prefix + "R_" + std::to_string(i));
         }
     }
 
