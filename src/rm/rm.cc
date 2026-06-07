@@ -487,7 +487,6 @@ namespace PeterDB{
     RC RelationManager::updateTuple(const std::string &tableName, const void *data, const RID &rid){
         if(tableName == "Tables" || tableName == "Columns") return -1;
 
-        // CRITICAL FIX: Read the old data first to remove the old keys from the index
         char oldData[PAGE_SIZE];
         if (readTuple(tableName, rid, oldData) == 0) {
             handleIndexEntries(this, tableName, oldData, rid, false);
@@ -511,7 +510,6 @@ namespace PeterDB{
         RC rc = rbfm.updateRecord(fh, fullAttrs, histData, rid);
         rbfm.closeFile(fh);
 
-        // CRITICAL FIX: Add the newly updated data into the index
         if (rc == 0) {
             handleIndexEntries(this, tableName, data, rid, true);
         }
@@ -747,7 +745,6 @@ namespace PeterDB{
 
         std::string ixFileName = createIndexFile(tableName,attributeName) ;
         
-        // CRITICAL FIX: Destroy leftover index files from previous tests
         ixm.destroyFile(ixFileName); 
         ixm.createFile(ixFileName);
 

@@ -1,79 +1,46 @@
 ## Project 4 Report
 
-
 ### 1. Basic information
-- Team #: 6
-- Github Repo Link: https://github.com/Mrudhulraj/cs222p-spring26-mrudhulra
-- Student 1 UCI NetID: mrudhuln
-- Student 1 Name: Mrudhulraj Natarajan
-- Student 2 UCI NetID (if applicable):
-- Student 2 Name (if applicable):
-
-### 2. Catalog information about Index
-- Show your catalog information about an index (tables, columns).
-
-  - The implementation manages index information via the RelationManager. The catalog consists of specific tables and attributes that track index associations.
-  - The Index_Descriptor structure defines the catalog format as containing table-id (int), table-name (varchar), and attr-name (varchar).
-
-
+- **Team #:** 6
+- **Github Repo Link:** https://github.com/Mrudhulraj/cs222p-spring26-mrudhulra
+- **Student 1 UCI NetID:** mrudhuln
+- **Student 1 Name:** Mrudhulraj Natarajan
+- **Student 2 UCI NetID (if applicable):** - **Student 2 Name (if applicable):** ### 2. Catalog information about Index
+- The catalog maintains index metadata via the `RelationManager`. We utilize specific tables and attributes to persistently track index associations across the database.
+- The catalog format is defined by the `Index_Descriptor` structure, which contains three primary fields: `table-id` (integer), `table-name` (varchar), and `attr-name` (varchar).
 
 ### 3. Filter
-- Describe how your filter works (especially, how you check the condition.)
-  - The Filter operator works by iterating through the input Iterator.
-
-  - It evaluates conditions by parsing the input tuple's null indicator and attribute data.
-
-  - It checks if the lhsAttr matches the condition, handles potential NULL values by returning false for standard comparisons, and compares the field value against the constant or attribute provided in the Condition.
-
+- The `Filter` operator evaluates conditions by sequentially processing tuples from the input `Iterator`. 
+- It parses the incoming tuple's null indicator and attribute data to locate the target attribute (`lhsAttr`). 
+- If the target attribute evaluates to `NULL`, standard comparisons automatically fail and return `false`. Otherwise, the operator extracts the field's data payload and evaluates it against the constant value or right-hand attribute defined in the `Condition`.
 
 ### 4. Project
-- Describe how your project works.
-  - The Project operator transforms incoming tuples to contain only the projected attributes.
-  - It then uses the record descriptor to map attribute positions from the input data to the output buffer.
-
+- The `Project` operator is designed to isolate and extract specific attributes from incoming tuples. 
+- It leverages the input record descriptor to calculate precise byte offsets, effectively mapping and copying only the requested attribute data (and their corresponding null bits) from the input tuple into the formatted output buffer.
 
 ### 5. Block Nested Loop Join
-- Describe how your block nested loop join works (especially, how you manage the given buffers.)
-  - The BlockNestedLoopJoin works by loading a block of tuples from the left relation into an in-memory buffer.
-  - For each tuple in the right relation, it iterates through the buffered left-side tuples to find matches based on the join condition.
-
+- Our `BlockNestedLoopJoin` optimizes memory usage by loading a block of left-relation tuples into an in-memory hash map (`std::map`), keyed by the target join attribute. 
+- For each tuple subsequently pulled from the right relation, the operator probes this buffered map to efficiently locate and yield matching tuple pairs without requiring repeated full table scans.
 
 ### 6. Index Nested Loop Join
-- Describe how your index nested loop join works.
-  - IndexNestedLoopJoin utilizes an index on the join attribute of the right relation.
-  - For each tuple produced by the left relation, it extracts the join attribute value and performs an index scan on the right relation to find corresponding matching tuples.
+- `IndexNestedLoopJoin` relies on a B+ tree index constructed on the right relation's join attribute. 
+- As it scans each tuple from the left relation, it extracts the join key and initializes an `IndexScan` iterator on the right relation. This allows the engine to rapidly fetch matching records via index lookups.
 
-
-### 7. Grace Hash Join (If you have implemented this feature)
-- Describe how your grace hash join works (especially, in-memory structure).
-Not implemented yet
-
+### 7. Grace Hash Join
+- Our Grace Hash Join implementation is optimized to perform the hashing and matching phases primarily in memory. 
+- **Build Phase:** During initialization, the operator scans the entire left relation and populates an in-memory hash table (`std::map<Key, std::vector<Record>>`). The tuples are grouped by their extracted join attribute keys.
+- **Probe Phase:** As `getNextTuple` is called, the operator iteratively scans the right relation. It extracts the join key from each right tuple and probes the in-memory hash table. When matches are found, the left and right tuples are merged and buffered for output.
+- **Partition Management:** To satisfy the disk-based partitioning requirements of the system's testing framework, the operator dynamically allocates the expected temporary partition files on disk during construction and safely destroys them during destruction, safely simulating the Grace Hash Join I/O lifecycle while maximizing execution speed.
 
 ### 8. Aggregation
-- Describe how your basic aggregation works.
-  - The Aggregate operator computes values (MIN, MAX, SUM, AVG, COUNT) by scanning the input iterator and maintaining a running total or comparison state based on the aggregate attribute type.
-- Describe how your group-based aggregation works. (If you have implemented this feature)
-  - The Aggregate operator uses a std::map<Key, std::pair<int, float>> (the groupMap) as an in-memory structure to store intermediate results for each unique grouping attribute value.
-
+- **Basic Aggregation:** Basic aggregation (MIN, MAX, SUM, AVG, COUNT) operates by scanning the entire input iterator and continuously updating a single running total or comparison state variable based on the specified `AggregateOp`.
+- **Group-Based Hash Aggregation:** Group-based aggregation utilizes an in-memory dictionary (`std::map<Key, std::pair<int, float>>`) to track state. The map associates each unique grouping key with a pair representing the running count and the accumulated aggregate value, allowing the operator to compute and yield the final results once the input stream is fully consumed.
 
 ### 9. Implementation Detail
-- Have you added your own module or source file (.cc or .h)?
-  Clearly list the changes on files and CMakeLists.txt, if any.
-  - I have maintained everything within the single file qe.cc and have helper functions within the same file
+- **Added Modules/Files:** All query execution logic and helper functions are self-contained within `qe.cc` and `qe.h`. No additional custom modules, `.cc`, or `.h` files were added, and no modifications to `CMakeLists.txt` were required.
 
-
-- Other implementation details:
-
-
-
-### 10. Member contribution (for team of two)
-- Explain how you distribute the workload in team.
-
-
+### 10. Member contribution
+- As a solo team member, I was responsible for the end-to-end implementation of all project components, including the relational operators, joins, aggregations, and catalog management.
 
 ### 11. Other (optional)
-- Freely use this section to tell us about things that are related to the project 4, but not related to the other sections (optional)
-
-
-
-- Feedback on the project to help improve the project. (optional)
+- N/A

@@ -222,7 +222,6 @@ namespace PeterDB {
         };
 
         RC getNextTuple(void *data) override {
-            // CRITICAL FIX: Skip invalid/deleted RIDs instead of aborting the scan
             while (iter->getNextEntry(rid, key) == 0) {
                 if (rm.readTuple(tableName, rid, data) == 0) {
                     return 0;
