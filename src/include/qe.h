@@ -87,9 +87,11 @@ namespace PeterDB {
                 }
                 case TypeVarChar:
                 {
-                    std::string s1(data+4);
-                    std::string s2(k.data+4);
-                    return s1<s2;
+                    int strLen1 = this->len - 4;
+                    int strLen2 = k.len - 4;
+                    std::string s1(data + 4, strLen1);
+                    std::string s2(k.data + 4, strLen2);
+                    return s1 < s2;
                 }
             }
         }
@@ -110,22 +112,20 @@ namespace PeterDB {
                 }
                 case TypeVarChar:
                 {
-                    std::string s1(data+4);
-                    std::string s2(k.data+4);
-                    return s1==s2;
+                    int strLen1 = this->len - 4;
+                    int strLen2 = k.len - 4;
+                    std::string s1(data + 4, strLen1);
+                    std::string s2(k.data + 4, strLen2);
+                    return s1 < s2;
                 }
             }
         }
 
         void operator = (const Key &k){
             this->len = k.len;
-            int tmp = sizeof(int);
-            if(k.type==TypeVarChar){
-                tmp+=k.len;
-            }
-            this->data = new char [tmp];
-            memcpy(this->data, k.data, tmp);
             this->type = k.type;
+            this->data = new char [this->len];
+            memcpy(this->data, k.data, this->len);
         }
     };
 
